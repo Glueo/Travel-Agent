@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "travel-agent-lab"
+version = "0.1.0"
+description = "旅游规划 Agent 的本地数据、核查和实验设施"
+requires-python = ">=3.12"
+dependencies = [
+  "numpy==1.26.4",
+  "pandas==2.2.3",
+  "jsonschema==4.23.0",
+  "func-timeout==4.3.5",
+  "json-repair==0.30.0",
+  "tqdm==4.66.6",
+  "geopy==2.4.1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=9,<10"]
+
+[project.scripts]
+travel = "travel_agent.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"travel_agent.prompts" = ["*.md"]
+"travel_agent.web" = ["*.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-ra"
+markers = ["integration: 使用本地 ChinaTravel 数据和官方组件，无模型与网络"]

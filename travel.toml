@@ -1,0 +1,18 @@
+# 相对路径以本文件所在目录为基准。
+[paths]
+data_root = "../data"
+runs_dir = "runs"
+
+[runtime]
+timeout_seconds = 30
+
+[experiment]
+split = "easy"
+uid = "e20241028160248698752"
+
+# 每个角色用哪个模型（3.1）。缺项时 travel 会报错，不会自动猜。
+[models]
+planner = "auto/deepseek-v4.1-flash"
+steward = "auto/deepseek-v4.1-flash"
+guide = "auto/kimi-k3"
+driver = "auto/glm-5.3"

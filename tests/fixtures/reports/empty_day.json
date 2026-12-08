@@ -1,0 +1,125 @@
+{
+  "status": "ok",
+  "schema": {
+    "passed": true,
+    "errors": []
+  },
+  "commonsense": [
+    {
+      "name": "Is_activity_grounded",
+      "status": "evaluated",
+      "passed": true,
+      "flags": {
+        "Invalid or ungrounded activity entity": 0
+      },
+      "messages": []
+    },
+    {
+      "name": "Is_intercity_transport_correct",
+      "status": "evaluated",
+      "passed": false,
+      "flags": {
+        "Intercity transportation events must occur": 1,
+        "Invalid Trains or Airplanes, given TrainID/FlightID, origin and destination": 1,
+        "Incorrect Information of Intercity Transport on price or duration": 1,
+        "Incorrect Cost on Intercity Transportation": 1
+      },
+      "messages": [
+        "It must contain intecity transport"
+      ]
+    },
+    {
+      "name": "Is_attractions_correct",
+      "status": "evaluated",
+      "passed": true,
+      "flags": {
+        "Unavailable attractions": 0,
+        "Visiting attraction in their closed time": 0,
+        "Repeated attraction Choices": 0,
+        "Incorrect price Information of attraction": 0,
+        "Incorrect cost Information of attraction": 0
+      },
+      "messages": []
+    },
+    {
+      "name": "Is_hotels_correct",
+      "status": "evaluated",
+      "passed": true,
+      "flags": {
+        "Unavailable Accommodation": 0,
+        "Incorrect Information of Accommodation on price or room type": 0,
+        "Incorrect cost Information of Accommodation": 0,
+        "Accomondation is necessary for trips longer than one day": 0
+      },
+      "messages": []
+    },
+    {
+      "name": "Is_restaurants_correct",
+      "status": "evaluated",
+      "passed": true,
+      "flags": {
+        "Unavailable Restruants": 0,
+        "Visiting Restruants in their closed time": 0,
+        "Repeated Restruants Choices": 0,
+        "Incorrect price Information of Restruants": 0,
+        "Incorrect cost Information of Restruants": 0,
+        "Inappropriate Meal Times": 0,
+        "Repeated Meal Types in One Day": 0
+      },
+      "messages": []
+    },
+    {
+      "name": "Is_transport_correct",
+      "status": "evaluated",
+      "passed": true,
+      "flags": {
+        "Unavailable Inner-City Transport": 0,
+        "Incorrect Information of Inner-City Transporton on price, distance, and duration": 0,
+        "Inccorrect cost information of Inner-City Transport": 0
+      },
+      "messages": []
+    },
+    {
+      "name": "Is_time_correct",
+      "status": "evaluated",
+      "passed": true,
+      "flags": {
+        "Invalid duration information of each activity": 0,
+        "Does not follow Chronological Order": 0
+      },
+      "messages": []
+    },
+    {
+      "name": "Is_space_correct",
+      "status": "evaluated",
+      "passed": true,
+      "flags": {
+        "Invalid Transport information across positions": 0
+      },
+      "messages": []
+    }
+  ],
+  "hard_constraints": {
+    "status": "evaluated",
+    "passed": true,
+    "count": 5,
+    "results": [
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "input_unchanged": true,
+    "semantics": "False means violation or official DSL evaluation error"
+  },
+  "official_passed": false,
+  "diagnostics": "",
+  "preflight": {
+    "passed": false,
+    "errors": [
+      "day 1 activities must be a nonempty list"
+    ]
+  },
+  "passed": false
+}

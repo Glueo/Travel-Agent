@@ -1,0 +1,469 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>旅行规划群聊</title>
+<style>
+:root {
+  --bg: #f6f5f2; --panel: #ffffff; --line: #e4e1da; --text: #23211d; --muted: #7b766c; --soft: #efede8;
+  --accent: #3d6ee8; --ok: #1f8a4c; --bad: #c43d3d; --warn: #b7791f;
+  --steward: #8a5cd6; --guide: #e07a2d; --driver: #2f8f9d; --planner: #4a6fd1; --checker: #5b6170; --user: #3d6ee8;
+  --bubble: #ffffff; --mine: #dfe8ff; --code: #f3f1ec;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #18191b; --panel: #202124; --line: #33353a; --text: #e9e7e2; --muted: #9a968d; --soft: #2a2c30;
+    --accent: #7aa2ff; --ok: #4cc283; --bad: #ff7b7b; --warn: #e6b450;
+    --bubble: #26282c; --mine: #2b3a5e; --code: #1b1c1f;
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--text); font: 14px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; }
+button, select, input, textarea { font: inherit; color: inherit; }
+.app { display: grid; grid-template-columns: 290px 1fr; height: 100vh; }
+aside { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+aside header { padding: 14px 14px 10px; border-bottom: 1px solid var(--line); }
+aside h1 { font-size: 16px; margin: 0 0 8px; }
+.new { width: 100%; padding: 8px; border: 1px solid var(--line); background: var(--soft); border-radius: 8px; cursor: pointer; }
+.new:hover { border-color: var(--accent); }
+.runs { overflow-y: auto; flex: 1; padding: 6px; }
+.run { padding: 8px 10px; border-radius: 8px; cursor: pointer; margin-bottom: 2px; }
+.run:hover { background: var(--soft); }
+.run.active { background: var(--mine); }
+.run .req { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.run .meta { font-size: 12px; color: var(--muted); display: flex; gap: 6px; align-items: center; }
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; background: var(--muted); flex: none; }
+.dot.passed { background: var(--ok); } .dot.running { background: var(--accent); animation: pulse 1.2s infinite; }
+.dot.exhausted, .dot.invalid, .dot.failed, .dot.error { background: var(--bad); } .dot.cancelled { background: var(--warn); }
+@keyframes pulse { 50% { opacity: .3; } }
+main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.top { display: flex; align-items: center; gap: 10px; padding: 10px 18px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.top .title { font-weight: 600; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.members { display: flex; gap: 4px; }
+.members span { font-size: 12px; padding: 1px 8px; border-radius: 10px; color: #fff; }
+.menu { display: none; border: 1px solid var(--line); background: var(--soft); border-radius: 6px; padding: 4px 8px; cursor: pointer; }
+.btn { border: 1px solid var(--line); background: var(--soft); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+.btn.danger { color: var(--bad); }
+.chat { flex: 1; overflow-y: auto; padding: 18px 18px 8px; }
+.welcome { color: var(--muted); max-width: 560px; margin: 60px auto; text-align: center; }
+.welcome b { color: var(--text); }
+.msg { display: flex; gap: 10px; margin: 10px 0; max-width: 920px; }
+.avatar { width: 34px; height: 34px; border-radius: 50%; color: #fff; display: grid; place-items: center; font-weight: 600; flex: none; font-size: 14px; }
+.body { min-width: 0; flex: 1; }
+.who { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
+.who b { color: var(--text); font-weight: 600; margin-right: 6px; }
+.bubble { background: var(--bubble); border: 1px solid var(--line); border-radius: 4px 12px 12px 12px; padding: 8px 12px; display: inline-block; max-width: 100%; white-space: pre-wrap; word-break: break-word; }
+.msg.user { flex-direction: row-reverse; margin-left: auto; }
+.msg.user .body { text-align: right; }
+.msg.user .bubble { background: var(--mine); border-radius: 12px 4px 12px 12px; text-align: left; }
+.at { color: var(--accent); font-weight: 600; }
+.row { margin: 3px 0 3px 44px; max-width: 876px; font-size: 13px; color: var(--muted); }
+.row.tool { display: block; }
+.toolbox > summary { list-style: none; color: inherit; font-size: 13px; }
+.toolbox > summary::-webkit-details-marker { display: none; }
+.toolbox[open] > summary { border-color: var(--accent); }
+.chip { display: inline-flex; gap: 6px; align-items: center; border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 2px 8px; max-width: 100%; }
+.chip code { color: var(--text); font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
+.chip .args { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 520px; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+.tag { font-size: 11px; padding: 0 6px; border-radius: 8px; background: var(--soft); }
+.tag.ok, .tag.passed, .tag.completed { color: var(--ok); } .tag.pending { color: var(--accent); }
+.tag.error, .tag.failed, .tag.not_found, .tag.invalid_input, .tag.forbidden { color: var(--bad); } .tag.empty, .tag.warning { color: var(--warn); }
+.divider { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; margin: 18px 0 8px; max-width: 920px; }
+.divider::before, .divider::after { content: ""; flex: 1; border-top: 1px dashed var(--line); }
+.card { border: 1px solid var(--line); border-left: 4px solid var(--checker); background: var(--panel); border-radius: 8px; padding: 8px 12px; margin: 10px 0 10px 44px; max-width: 876px; }
+.card.passed { border-left-color: var(--ok); } .card.failed, .card.error, .card.exhausted, .card.invalid { border-left-color: var(--bad); }
+.card.cancelled, .card.warning { border-left-color: var(--warn); }
+.card.final { margin-left: 0; max-width: 920px; }
+details { margin-top: 4px; }
+details > summary { cursor: pointer; color: var(--muted); font-size: 12px; user-select: none; }
+details > summary:hover { color: var(--accent); }
+pre { background: var(--code); border: 1px solid var(--line); border-radius: 6px; padding: 8px; overflow: auto; max-height: 420px; font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-word; margin: 4px 0; }
+.md { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 12px; overflow-x: auto; margin: 4px 0; white-space: normal; }
+.md table { border-collapse: collapse; font-size: 13px; margin: 6px 0; }
+.md th, .md td { border: 1px solid var(--line); padding: 3px 8px; text-align: left; vertical-align: top; }
+.md th { background: var(--soft); }
+.md h1, .md h2, .md h3 { font-size: 15px; margin: 10px 0 4px; }
+.typing { color: var(--muted); font-size: 13px; margin: 6px 0 6px 44px; min-height: 20px; }
+.typing span { animation: pulse 1.2s infinite; }
+.composer { border-top: 1px solid var(--line); background: var(--panel); padding: 10px 18px 12px; }
+.composer .opts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; font-size: 13px; color: var(--muted); }
+.composer select, .composer input[type=number] { border: 1px solid var(--line); background: var(--bg); border-radius: 6px; padding: 3px 6px; }
+.composer input[type=number] { width: 54px; }
+.composer .sample { max-width: 280px; }
+.send { display: flex; gap: 8px; }
+.send textarea { flex: 1; resize: none; border: 1px solid var(--line); background: var(--bg); border-radius: 8px; padding: 8px 10px; height: 64px; }
+.send textarea:focus { outline: none; border-color: var(--accent); }
+.send button { border: none; background: var(--accent); color: #fff; border-radius: 8px; padding: 0 18px; cursor: pointer; font-weight: 600; }
+.send button:disabled { opacity: .5; cursor: default; }
+.err { color: var(--bad); font-size: 13px; margin-top: 6px; min-height: 0; }
+.hint { font-size: 12px; color: var(--muted); }
+/* stage 9: live room panel (queues, holds, votes, interjection) */
+.room { border-top: 1px solid var(--line, #e5e5e5); padding: 8px 28px; font-size: 12px; display: flex; flex-direction: column; gap: 6px; }
+.room .lanes { display: flex; gap: 10px; flex-wrap: wrap; }
+.room .lane { border: 1px solid var(--line, #e5e5e5); border-radius: 8px; padding: 4px 8px; min-width: 150px; }
+.room .lane b { margin-right: 4px; }
+.room .lane.speaking { box-shadow: 0 0 0 2px var(--warn, #e6a23c) inset; }
+.room .lane button { font-size: 11px; margin-left: 6px; }
+.room .bar { height: 4px; background: #eee; border-radius: 2px; overflow: hidden; margin-top: 3px; }
+.room .bar i { display: block; height: 100%; background: var(--steward, #6a8); }
+.room .say { display: flex; gap: 6px; }
+.room .say input { flex: 1; }
+@media (max-width: 760px) {
+  .app { grid-template-columns: 1fr; }
+  aside { position: fixed; inset: 0 25% 0 0; z-index: 5; transform: translateX(-105%); transition: transform .2s; box-shadow: 0 0 20px rgba(0,0,0,.2); }
+  aside.open { transform: none; }
+  .menu { display: inline-block; }
+  .members { display: none; }
+  .chat { padding: 12px 16px 6px; }
+  .composer { padding: 8px 16px 10px; }
+  .row, .card { margin-left: 0; }
+  .chip .args { max-width: 180px; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside id="side">
+    <header>
+      <h1>旅行规划群聊</h1>
+      <button class="new" id="newChat">＋ 新的需求</button>
+    </header>
+    <div class="runs" id="runs"></div>
+  </aside>
+  <main>
+    <div class="top">
+      <button class="menu" id="menu">☰</button>
+      <div class="title" id="title">新的需求</div>
+      <div class="members" id="members"></div>
+      <button class="btn danger" id="cancel" hidden>停止</button>
+    </div>
+    <div class="chat" id="chat"></div>
+    <div class="room" id="room" hidden>
+      <div class="lanes" id="lanes"></div>
+      <div id="roomInfo" class="hint"></div>
+      <div class="say"><input id="interject" placeholder="运行中插话：例如「预算改成 2000」（会优先交给三位，或在前面写 @导游 只给一位）"><button id="interjectGo">插话</button></div>
+    </div>
+    <div class="composer">
+      <div class="opts">
+        <label>样本 <select id="sample" class="sample"><option value="">自由输入</option></select></label>
+        <label>模式 <select id="mode"><option value="team">三角色（管家+导游+司机）</option><option value="collab">三角色 + 自查 + 互问</option><option value="chat">三人对等群聊（互相 @，一致后判定）</option><option value="single">单规划师</option></select></label>
+        <label>修复 <input type="number" id="repairs" min="0" max="3" value="1"> 次</label>
+        <span id="basics">
+          <label>出发 <select id="start"></select></label>
+          <label>目的 <select id="target"></select></label>
+          <label><input type="number" id="days" min="1" max="7" value="2"> 天</label>
+          <label><input type="number" id="people" min="1" max="10" value="2"> 人</label>
+        </span>
+      </div>
+      <div class="send">
+        <textarea id="text" placeholder="例如：两个人从上海去杭州玩两天，想去西湖，预算 3000 元，坐高铁。（Ctrl/⌘+Enter 发送）"></textarea>
+        <button id="go">发送</button>
+      </div>
+      <div class="err" id="err"></div>
+    </div>
+  </main>
+</div>
+<script>
+"use strict";
+const ROLES = {
+  user: { name: "你", short: "你", color: "var(--user)" },
+  steward: { name: "管家", short: "管", color: "var(--steward)" },
+  guide: { name: "导游", short: "导", color: "var(--guide)" },
+  driver: { name: "司机", short: "司", color: "var(--driver)" },
+  planner: { name: "规划师", short: "规", color: "var(--planner)" },
+  checker: { name: "核查", short: "核", color: "var(--checker)" },
+  system: { name: "系统", short: "系", color: "var(--checker)" },
+};
+const STATUS = { passed: "通过", exhausted: "未通过", invalid: "未通过", failed: "失败", cancelled: "已取消", error: "出错", running: "运行中" };
+const $ = (id) => document.getElementById(id);
+const chat = $("chat");
+let meta = { cities: [], samples: [] };
+let current = null;          // { id, source, items: Map(seq -> {item, el}), live, lastRole }
+
+// ---------- small helpers ----------
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+function withMentions(text) {
+  return esc(text).replace(/@(管家|导游|司机|规划师|核查)/g, '<span class="at">@$1</span>');
+}
+function time(iso) { if (!iso) return ""; const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }); }
+function inline(s) { return esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>"); }
+function markdown(src) {
+  const lines = String(src).split("\n"); let html = "", i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (/^\s*\|/.test(line)) {
+      const rows = []; while (i < lines.length && /^\s*\|/.test(lines[i])) rows.push(lines[i++]);
+      const cells = (r) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+      html += "<table>"; rows.forEach((r, n) => {
+        if (/^\s*\|?\s*:?-{2,}/.test(r)) return;
+        const tag = n === 0 ? "th" : "td"; html += "<tr>" + cells(r).map((c) => `<${tag}>${inline(c)}</${tag}>`).join("") + "</tr>";
+      }); html += "</table>"; continue;
+    }
+    if (/^```/.test(line)) { const buf = []; i++; while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]); i++; html += `<pre>${esc(buf.join("\n"))}</pre>`; continue; }
+    const h = line.match(/^(#{1,6})\s+(.*)/); if (h) { const n = Math.min(h[1].length + 1, 4); html += `<h${n}>${inline(h[2])}</h${n}>`; i++; continue; }
+    if (/^\s*[-*]\s+/.test(line)) { html += "<ul>"; while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) html += `<li>${inline(lines[i++].replace(/^\s*[-*]\s+/, ""))}</li>`; html += "</ul>"; continue; }
+    if (line.trim()) html += `<p>${inline(line)}</p>`;
+    i++;
+  }
+  return html;
+}
+function section(sec, open) {
+  const d = el("details"); if (open) d.open = true;
+  d.appendChild(el("summary", null, sec.label));
+  const fill = () => {
+    if (d.dataset.filled) return; d.dataset.filled = "1";
+    if (sec.type === "markdown") { const m = el("div", "md"); m.innerHTML = markdown(sec.body); d.appendChild(m); }
+    else d.appendChild(el("pre", null, sec.type === "json" ? JSON.stringify(sec.body, null, 2) : String(sec.body ?? "")));
+  };
+  if (open) fill(); else d.addEventListener("toggle", fill, { once: true });
+  return d;
+}
+function avatar(role) { const r = ROLES[role] || ROLES.system; const a = el("div", "avatar", r.short); a.style.background = r.color; return a; }
+function entrySections(node) { return node._item ? node._item.detail : []; }
+function summarizeArgs(sec) {
+  if (!sec || sec.body == null) return "";
+  if (typeof sec.body !== "object") return String(sec.body);
+  return Object.entries(sec.body).map(([k, v]) => `${k}=${typeof v === "object" ? JSON.stringify(v) : v}`).join("  ");
+}
+
+// ---------- rendering one item ----------
+function render(item) {
+  const role = ROLES[item.role] || ROLES.system;
+  const details = (item.detail || []);
+  let node;
+  switch (item.kind) {
+    case "user":
+    case "say": {
+      node = el("div", "msg" + (item.kind === "user" ? " user" : ""));
+      node.appendChild(avatar(item.role));
+      const body = el("div", "body");
+      const who = el("div", "who"); who.innerHTML = `<b>${esc(role.name)}</b>${esc(time(item.time))}`;
+      const bubble = el("div", "bubble"); bubble.innerHTML = withMentions(item.text);
+      if (item.status === "error") bubble.style.borderColor = "var(--bad)";
+      body.append(who, bubble); details.forEach((s) => body.appendChild(section(s)));
+      node.appendChild(body); break;
+    }
+    case "tool": {
+      node = el("div", "row tool");
+      const d = el("details", "toolbox");
+      const chip = el("summary", "chip");
+      chip.innerHTML = `<span>🔧</span><code>${esc(item.text)}</code><span class="args">${esc(summarizeArgs(details[0]))}</span><span class="tag ${esc(item.status || "")}">${esc(item.status || "")}</span>`;
+      const box = el("div");
+      d.append(chip, box); node.appendChild(d);
+      d.addEventListener("toggle", () => { if (d.open && !box.childElementCount) entrySections(node).forEach((s) => box.appendChild(section(s, true))); });
+      node._box = box; node._tag = chip.querySelector(".tag"); node._item = item;
+      break;
+    }
+    case "task":
+    case "think": {
+      node = el("div", "row");
+      const d = el("details"); d.appendChild(el("summary", null, `${role.name}：${item.text}`));
+      const inner = el("div"); d.appendChild(inner);
+      d.addEventListener("toggle", () => { if (!inner.childElementCount) details.forEach((s) => inner.appendChild(section(s, true))); }, { once: true });
+      node.appendChild(d); break;
+    }
+    case "stage": node = el("div", "divider", `${role.name} ${item.text}`); break;
+    case "stage_end": node = el("div", "row", `${role.name} · ${item.text}`); break;
+    case "check":
+    case "system":
+    case "final": {
+      node = el("div", `card ${item.kind === "final" ? "final " : ""}${item.status || ""}`);
+      const head = el("div"); head.innerHTML = `<b>${esc(item.kind === "final" ? "运行结束" : role.name)}</b> · ${withMentions(item.text)}`;
+      node.appendChild(head);
+      details.forEach((s, n) => node.appendChild(section(s, item.kind === "final" && n === 0 && s.type === "markdown")));
+      break;
+    }
+    default: node = el("div", "row", item.text);
+  }
+  return node;
+}
+
+// ---------- applying stream operations ----------
+function nearBottom() { return chat.scrollHeight - chat.scrollTop - chat.clientHeight < 120; }
+function apply(op) {
+  const stick = nearBottom();
+  if (op.op === "add") {
+    const item = op.item; const node = render(item); current.preview = "";
+    current.items.set(item.seq, { item, node });
+    chat.insertBefore(node, current.typing);
+    if (["stage", "say", "tool", "think", "task"].includes(item.kind) && item.role !== "checker") current.lastRole = item.role;
+    if (item.kind === "stage_end") current.lastRole = null;
+    if (item.kind === "final") { current.done = true; current.status = item.status; }
+  } else if (op.op === "typing") {
+    current.preview = op.text || ""; current.previewRole = op.role;
+  } else if (op.op === "update") {
+    const entry = current.items.get(op.seq); if (!entry) return;
+    Object.assign(entry.item, op.fields || {});
+    if (entry.node._tag && op.fields && op.fields.status) { entry.node._tag.textContent = op.fields.status; entry.node._tag.className = "tag " + op.fields.status; }
+    (op.append || []).forEach((s) => { entry.item.detail.push(s); if (entry.node._box && entry.node._box.childElementCount) entry.node._box.appendChild(section(s, true)); });
+  }
+  updateTyping();
+  if (stick) chat.scrollTop = chat.scrollHeight;
+}
+function updateTyping() {
+  if (!current || !current.typing) return;
+  const running = !current.done && current.live;
+  const who = current.lastRole && ROLES[current.lastRole] ? ROLES[current.lastRole].name : "团队";
+  const preview = running && current.preview ? `：${esc(current.preview)}` : "…";
+  current.typing.innerHTML = running ? `<span>${esc(who)}正在处理${preview}</span>` : "";
+  $("cancel").hidden = !running;
+}
+
+function openRun(id, opts = {}) {
+  if (current && current.source) current.source.close();
+  chat.innerHTML = "";
+  const typing = el("div", "typing"); chat.appendChild(typing);
+  current = { id, items: new Map(), typing, live: true, done: false, lastRole: null, mine: !!opts.mine };
+  $("title").textContent = id; location.hash = "run=" + id;
+  document.querySelectorAll(".run").forEach((r) => r.classList.toggle("active", r.dataset.id === id));
+  $("side").classList.remove("open");
+  const source = new EventSource(`/api/runs/${encodeURIComponent(id)}/stream`);
+  current.source = source;
+  const mine = current;
+  source.onmessage = (e) => { if (current !== mine) return; const op = JSON.parse(e.data); apply(op);
+    if (op.op === "add" && op.item.kind === "user") $("title").textContent = op.item.text || id; };
+  source.addEventListener("end", () => { source.close(); if (current === mine) { mine.live = false; updateTyping(); loadRuns(); } });
+  source.onerror = () => { if (source.readyState === EventSource.CLOSED && current === mine) { mine.live = false; updateTyping(); } };
+}
+
+// ---------- stage 9: live room panel ----------
+let roomTimer = null;
+async function pollRoom() {
+  if (!current || !current.live) { $("room").hidden = true; return; }
+  const data = await fetch(`/api/runs/${encodeURIComponent(current.id)}/status`).then((r) => r.json()).catch(() => ({}));
+  if (!data.live) { $("room").hidden = true; return; }
+  $("room").hidden = false;
+  const KIND = { opening: "开场", mention: "@", ask: "提问", objection: "反对", vote: "表态", summary: "汇总", judge: "判定",
+                 nudge: "提醒", wake: "持球到点", steer: "插话", review: "审查", gate: "门禁" };
+  const VOTE = { agree: "同意", object: "反对", pending: "未表态" };
+  $("lanes").innerHTML = "";
+  ["steward", "guide", "driver"].forEach((role) => {
+    const lane = el("div", "lane" + (data.speaking.includes(role) ? " speaking" : ""));
+    const queue = (data.queues[role] || []).map((k) => KIND[k] || k).join("、") || "空";
+    const hold = (data.holds || []).find((h) => h.role === role);
+    const chars = (data.sessions.history_chars || {})[role] || 0;
+    const pct = Math.min(100, Math.round(chars / 600));
+    lane.innerHTML = `<b style="color:${ROLES[role].color}">${ROLES[role].name}</b>${data.speaking.includes(role) ? "发言中" : "空闲"}`
+      + ` · 第 ${data.sessions.generations[role]} 段会话 · 发言 ${data.turns[role]} 次<br>排队：${esc(queue)}`
+      + (hold ? `<br>持球：${esc(hold.reason)} → ${esc(hold.next_step)}` : "")
+      + (data.latest_version ? `<br>第 ${data.latest_version} 版：${VOTE[data.votes[role]] || "未表态"}` : "")
+      + `<div class="bar" title="会话上下文 ${chars} 字符"><i style="width:${pct}%"></i></div>`;
+    if (data.speaking.includes(role)) {
+      const stop = el("button", "btn", "停下"); stop.onclick = () => fetch(`/api/runs/${encodeURIComponent(current.id)}/stop-role`,
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ role }) });
+      lane.appendChild(stop);
+    }
+    $("lanes").appendChild(lane);
+  });
+  const c = data.counters || {};
+  $("roomInfo").textContent = `未结束的提问 ${data.asks_open} · 路由提示 ${c.hints || 0} · 中途插入 ${c.injected || 0} · `
+    + `门禁拦下 ${c.gate_blocks || 0} · 审查拦下 ${c.review_blocks || 0} · 看门狗 ${c.watchdog_stops || 0} · 会话封存 ${data.sessions.seals}`;
+}
+async function interject() {
+  if (!current) return;
+  let text = $("interject").value.trim(); if (!text) return;
+  const names = { "管家": "steward", "导游": "guide", "司机": "driver" };
+  const m = text.match(/^@(管家|导游|司机)\s*/); let to;
+  if (m) { to = [names[m[1]]]; text = text.slice(m[0].length); }
+  const res = await fetch(`/api/runs/${encodeURIComponent(current.id)}/interject`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, to }) });
+  const data = await res.json().catch(() => ({}));
+  $("err").textContent = res.ok ? "" : (data.error || "插话没有送达");
+  if (res.ok) $("interject").value = "";
+}
+
+function showEmpty() {
+  if (current && current.source) current.source.close();
+  current = null; location.hash = ""; $("title").textContent = "新的需求"; $("cancel").hidden = true;
+  document.querySelectorAll(".run").forEach((r) => r.classList.remove("active"));
+  const team = ["steward", "guide", "driver"].map((r) => `<b style="color:${ROLES[r].color}">${ROLES[r].name}</b>`).join(" → ");
+  chat.innerHTML = `<div class="welcome"><p>在下面输入旅行需求，或选一条数据集样本。</p>
+    <p>${team} 会依次发言、互相 @，程序核查后不通过会再修复一次。每次工具调用、查询结果和核查报告都能展开查看。</p>
+    <p class="hint">左侧是 runs/ 里的历史运行，点开即可回放；用命令行跑的运行也会出现在这里。<br>模型网关：${esc(meta.gateway || "")}</p></div>`;
+}
+
+// ---------- sidebar ----------
+async function loadRuns() {
+  const rows = await fetch("/api/runs").then((r) => r.json()).catch(() => []);
+  const box = $("runs"); box.innerHTML = "";
+  rows.forEach((row) => {
+    const status = row.live ? "running" : row.status;
+    const div = el("div", "run" + (current && current.id === row.run_id ? " active" : "")); div.dataset.id = row.run_id;
+    const req = el("div", "req", row.request || row.uid || row.run_id);
+    const m = el("div", "meta");
+    m.innerHTML = `<span class="dot ${esc(status || "")}"></span><span>${esc(STATUS[status] || status || "")}</span><span>${esc(row.mode || "")}</span><span>${esc(row.run_id.slice(4, 8).replace(/(\d\d)(\d\d)/, "$1/$2"))} ${esc(row.run_id.slice(9, 11))}:${esc(row.run_id.slice(11, 13))}</span>`;
+    div.append(req, m); div.onclick = () => openRun(row.run_id); box.appendChild(div);
+  });
+}
+
+// ---------- composer ----------
+function guessBasics(text) {
+  const cities = meta.cities || [];
+  const found = cities.map((c) => [c, text.indexOf(c)]).filter(([, i]) => i >= 0).sort((a, b) => a[1] - b[1]).map(([c]) => c);
+  const from = text.match(new RegExp(`从(${cities.join("|")})`));
+  const to = text.match(new RegExp(`(?:去|到|游|玩)(${cities.join("|")})`));
+  if (from) $("start").value = from[1]; else if (found.length >= 2) $("start").value = found[0];
+  if (to) $("target").value = to[1]; else if (found.length) $("target").value = found[found.length - 1];
+  const nums = { 一: 1, 两: 2, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+  const n = (s) => nums[s] || parseInt(s, 10);
+  const d = text.match(/([一两二三四五六七\d]+)\s*(?:天|日)/); if (d) $("days").value = n(d[1]);
+  const p = text.match(/([一两二三四五六七八九十\d]+)\s*(?:个人|人|位)/); if (p) $("people").value = n(p[1]);
+}
+function onSample() {
+  const uid = $("sample").value; const s = (meta.samples || []).find((x) => x.uid === uid);
+  $("basics").style.display = uid ? "none" : "";
+  $("text").readOnly = !!uid;
+  $("text").value = s ? (s.nature_language || s.purpose || "") : "";
+}
+async function send() {
+  $("err").textContent = "";
+  const uid = $("sample").value; const s = (meta.samples || []).find((x) => x.uid === uid);
+  const body = { mode: $("mode").value, max_repairs: Number($("repairs").value) };
+  if (s) Object.assign(body, { uid: s.uid, split: s.split });
+  else Object.assign(body, { text: $("text").value.trim(), start_city: $("start").value, target_city: $("target").value,
+                             days: Number($("days").value), people_number: Number($("people").value) });
+  $("go").disabled = true;
+  try {
+    const res = await fetch("/api/runs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.statusText);
+    if (!s) $("text").value = "";
+    openRun(data.run_id, { mine: true }); loadRuns();
+  } catch (e) { $("err").textContent = "没能开始：" + e.message; }
+  finally { $("go").disabled = false; }
+}
+
+async function init() {
+  meta = await fetch("/api/meta").then((r) => r.json()).catch(() => meta);
+  for (const id of ["start", "target"]) $(id).innerHTML = meta.cities.map((c) => `<option>${esc(c)}</option>`).join("");
+  $("start").value = "上海"; $("target").value = "杭州";
+  (meta.samples || []).forEach((s) => { const o = el("option", null, `${s.purpose || s.uid}（${s.split}/${s.uid.slice(0, 9)}…）`); o.value = s.uid; $("sample").appendChild(o); });
+  const m = meta.models || {};
+  $("members").innerHTML = ["steward", "guide", "driver"].map((r) => `<span style="background:${ROLES[r].color}" title="${esc(m[r] || "")}">${ROLES[r].name}</span>`).join("");
+  $("sample").onchange = onSample;
+  $("text").addEventListener("input", () => { if (!$("sample").value) guessBasics($("text").value); });
+  $("text").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) send(); });
+  $("go").onclick = send;
+  $("interjectGo").onclick = interject;
+  $("interject").addEventListener("keydown", (e) => { if (e.key === "Enter") interject(); });
+  roomTimer = setInterval(pollRoom, 2000);
+  $("newChat").onclick = showEmpty;
+  $("menu").onclick = () => $("side").classList.toggle("open");
+  $("cancel").onclick = async () => {
+    if (!current) return;
+    const res = await fetch(`/api/runs/${encodeURIComponent(current.id)}/cancel`, { method: "POST" });
+    const data = await res.json().catch(() => ({}));
+    $("err").textContent = res.ok ? "已请求停止，会在下一次模型调用前停下。" : (data.error || "无法停止");
+  };
+  await loadRuns();
+  const hash = location.hash.match(/run=([\w.-]+)/);
+  if (hash) openRun(hash[1]); else showEmpty();
+  setInterval(loadRuns, 10000);
+}
+init();
+</script>
+</body>
+</html>

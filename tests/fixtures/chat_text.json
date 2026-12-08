@@ -1,0 +1,29 @@
+{
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "index": 0,
+      "message": {
+        "content": "杭州是一座以西湖闻名、兼具江南古韵与数字活力的历史文化名城。",
+        "reasoning_content": "我们需要回答中文。用户要求“用一句话介绍杭州”。需要一句话介绍。简洁。可以突出历史文化、风景、创新等。一句。不要过多。比如“杭州是一座以西湖闻名、兼具江南古韵与数字活力的历史文化名城。” 一句。确保一句话。可以更全面。最终只给一句。",
+        "role": "assistant"
+      }
+    }
+  ],
+  "created": 1796117121,
+  "id": "chatcmpl-64d66a90a84f80e4a13493d5",
+  "model": "trae-cn/deepseek-v4.1-flash-max",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 82,
+    "completion_tokens_details": {
+      "reasoning_tokens": 65
+    },
+    "prompt_tokens": 34,
+    "prompt_tokens_details": {
+      "cache_write_tokens": 0,
+      "cached_tokens": 0
+    },
+    "total_tokens": 116
+  }
+}

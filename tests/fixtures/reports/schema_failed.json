@@ -1,0 +1,110 @@
+{
+  "status": "ok",
+  "schema": {
+    "passed": false,
+    "errors": [
+      {
+        "path": "/itinerary",
+        "message": "'wrong' is not of type 'array'"
+      },
+      {
+        "path": "/",
+        "message": "'people_number' is a required property"
+      },
+      {
+        "path": "/",
+        "message": "'start_city' is a required property"
+      },
+      {
+        "path": "/",
+        "message": "'target_city' is a required property"
+      }
+    ]
+  },
+  "commonsense": [
+    {
+      "name": "Is_activity_grounded",
+      "status": "not_evaluated",
+      "passed": false,
+      "messages": [
+        "schema failed"
+      ]
+    },
+    {
+      "name": "Is_intercity_transport_correct",
+      "status": "not_evaluated",
+      "passed": false,
+      "messages": [
+        "schema failed"
+      ]
+    },
+    {
+      "name": "Is_attractions_correct",
+      "status": "not_evaluated",
+      "passed": false,
+      "messages": [
+        "schema failed"
+      ]
+    },
+    {
+      "name": "Is_hotels_correct",
+      "status": "not_evaluated",
+      "passed": false,
+      "messages": [
+        "schema failed"
+      ]
+    },
+    {
+      "name": "Is_restaurants_correct",
+      "status": "not_evaluated",
+      "passed": false,
+      "messages": [
+        "schema failed"
+      ]
+    },
+    {
+      "name": "Is_transport_correct",
+      "status": "not_evaluated",
+      "passed": false,
+      "messages": [
+        "schema failed"
+      ]
+    },
+    {
+      "name": "Is_time_correct",
+      "status": "not_evaluated",
+      "passed": false,
+      "messages": [
+        "schema failed"
+      ]
+    },
+    {
+      "name": "Is_space_correct",
+      "status": "not_evaluated",
+      "passed": false,
+      "messages": [
+        "schema failed"
+      ]
+    }
+  ],
+  "hard_constraints": {
+    "status": "not_evaluated",
+    "passed": false,
+    "count": 5,
+    "results": [],
+    "reason": "schema failed"
+  },
+  "official_passed": false,
+  "diagnostics": "",
+  "preflight": {
+    "passed": false,
+    "errors": [
+      "start_city does not match the request",
+      "target_city does not match the request",
+      "people_number does not match the request",
+      "people_number must be a positive integer",
+      "itinerary must be a nonempty list"
+    ]
+  },
+  "passed": false
+}

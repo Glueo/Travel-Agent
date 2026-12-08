@@ -1,0 +1,298 @@
+{
+  "protocol_version": 1,
+  "development": [
+    {
+      "split": "easy",
+      "uid": "e20241028160248698752",
+      "purpose": "上海→杭州 1 天 1 人"
+    },
+    {
+      "split": "easy",
+      "uid": "m20241028164927523772",
+      "purpose": "上海→杭州 2 天 2 人"
+    },
+    {
+      "split": "easy",
+      "uid": "m20241028164756492413",
+      "purpose": "上海→杭州 3 天 2 人"
+    },
+    {
+      "split": "easy",
+      "uid": "t20241206171834406054",
+      "purpose": "上海→杭州 2 天 2 人"
+    },
+    {
+      "split": "easy",
+      "uid": "t20241206171912934521",
+      "purpose": "上海→苏州 2 天 3 人"
+    },
+    {
+      "split": "human",
+      "uid": "h20241029143447759844",
+      "purpose": "上海→苏州 3 天 2 人"
+    },
+    {
+      "split": "human",
+      "uid": "h20241029143709097610",
+      "purpose": "上海→杭州 3 天 2 人"
+    }
+  ],
+  "evaluation": [
+    {
+      "split": "human",
+      "uid": "h20241029143604280402",
+      "purpose": "杭州→上海 3 天 1 人",
+      "constraints": 5
+    },
+    {
+      "split": "human",
+      "uid": "h20241029143920003060",
+      "purpose": "南京→北京 3 天 3 人",
+      "constraints": 5
+    },
+    {
+      "split": "human",
+      "uid": "h20241029143616010079",
+      "purpose": "杭州→南京 3 天 3 人",
+      "constraints": 4
+    },
+    {
+      "split": "human",
+      "uid": "h20241029143506461809",
+      "purpose": "成都→广州 3 天 2 人",
+      "constraints": 4
+    },
+    {
+      "split": "human",
+      "uid": "h20241029143652031792",
+      "purpose": "重庆→成都 3 天 1 人",
+      "constraints": 5
+    },
+    {
+      "split": "human",
+      "uid": "h20241029143659983667",
+      "purpose": "苏州→杭州 2 天 2 人",
+      "constraints": 6
+    },
+    {
+      "split": "human",
+      "uid": "h20241029143524548106",
+      "purpose": "成都→武汉 3 天 2 人",
+      "constraints": 4
+    },
+    {
+      "split": "human",
+      "uid": "h20241029143613424655",
+      "purpose": "北京→深圳 3 天 4 人",
+      "constraints": 6
+    },
+    {
+      "split": "human",
+      "uid": "h20241029143644154862",
+      "purpose": "南京→苏州 3 天 3 人",
+      "constraints": 3
+    },
+    {
+      "split": "human",
+      "uid": "h20241029143630351554",
+      "purpose": "成都→重庆 2 天 2 人",
+      "constraints": 5
+    },
+    {
+      "split": "human",
+      "uid": "h20241029143509607671",
+      "purpose": "苏州→上海 2 天 1 人",
+      "constraints": 4
+    },
+    {
+      "split": "human",
+      "uid": "h20241029143533982475",
+      "purpose": "成都→北京 3 天 2 人",
+      "constraints": 3
+    },
+    {
+      "split": "human",
+      "uid": "h20241029143921648851",
+      "purpose": "北京→南京 3 天 1 人",
+      "constraints": 6
+    },
+    {
+      "split": "human",
+      "uid": "h20241029143701815147",
+      "purpose": "南京→广州 2 天 1 人",
+      "constraints": 6
+    },
+    {
+      "split": "easy",
+      "uid": "m20241028164824112842",
+      "purpose": "杭州→上海 3 天 1 人",
+      "constraints": 5
+    },
+    {
+      "split": "easy",
+      "uid": "m20241028164856128486",
+      "purpose": "成都→北京 3 天 4 人",
+      "constraints": 5
+    },
+    {
+      "split": "easy",
+      "uid": "m20241028165017072372",
+      "purpose": "武汉→南京 2 天 1 人",
+      "constraints": 5
+    },
+    {
+      "split": "easy",
+      "uid": "m20241028164951181054",
+      "purpose": "上海→广州 3 天 3 人",
+      "constraints": 5
+    },
+    {
+      "split": "easy",
+      "uid": "m20241028164628833631",
+      "purpose": "武汉→成都 2 天 2 人",
+      "constraints": 5
+    },
+    {
+      "split": "easy",
+      "uid": "m20241028164819146853",
+      "purpose": "重庆→杭州 2 天 4 人",
+      "constraints": 7
+    }
+  ],
+  "demonstration": [],
+  "frozen_evaluation": [
+    {
+      "split": "human",
+      "uid": "h20241029143604280402",
+      "purpose": "杭州→上海 3 天 1 人",
+      "constraints": 5
+    },
+    {
+      "split": "human",
+      "uid": "h20241029143920003060",
+      "purpose": "南京→北京 3 天 3 人",
+      "constraints": 5
+    },
+    {
+      "split": "human",
+      "uid": "h20241029143616010079",
+      "purpose": "杭州→南京 3 天 3 人",
+      "constraints": 4
+    },
+    {
+      "split": "human",
+      "uid": "h20241029143506461809",
+      "purpose": "成都→广州 3 天 2 人",
+      "constraints": 4
+    },
+    {
+      "split": "human",
+      "uid": "h20241029143652031792",
+      "purpose": "重庆→成都 3 天 1 人",
+      "constraints": 5
+    },
+    {
+      "split": "human",
+      "uid": "h20241029143659983667",
+      "purpose": "苏州→杭州 2 天 2 人",
+      "constraints": 6
+    },
+    {
+      "split": "human",
+      "uid": "h20241029143524548106",
+      "purpose": "成都→武汉 3 天 2 人",
+      "constraints": 4
+    },
+    {
+      "split": "human",
+      "uid": "h20241029143613424655",
+      "purpose": "北京→深圳 3 天 4 人",
+      "constraints": 6
+    },
+    {
+      "split": "human",
+      "uid": "h20241029143644154862",
+      "purpose": "南京→苏州 3 天 3 人",
+      "constraints": 3
+    },
+    {
+      "split": "human",
+      "uid": "h20241029143630351554",
+      "purpose": "成都→重庆 2 天 2 人",
+      "constraints": 5
+    },
+    {
+      "split": "human",
+      "uid": "h20241029143509607671",
+      "purpose": "苏州→上海 2 天 1 人",
+      "constraints": 4
+    },
+    {
+      "split": "human",
+      "uid": "h20241029143533982475",
+      "purpose": "成都→北京 3 天 2 人",
+      "constraints": 3
+    },
+    {
+      "split": "human",
+      "uid": "h20241029143921648851",
+      "purpose": "北京→南京 3 天 1 人",
+      "constraints": 6
+    },
+    {
+      "split": "human",
+      "uid": "h20241029143701815147",
+      "purpose": "南京→广州 2 天 1 人",
+      "constraints": 6
+    },
+    {
+      "split": "easy",
+      "uid": "m20241028164824112842",
+      "purpose": "杭州→上海 3 天 1 人",
+      "constraints": 5
+    },
+    {
+      "split": "easy",
+      "uid": "m20241028164856128486",
+      "purpose": "成都→北京 3 天 4 人",
+      "constraints": 5
+    },
+    {
+      "split": "easy",
+      "uid": "m20241028165017072372",
+      "purpose": "武汉→南京 2 天 1 人",
+      "constraints": 5
+    },
+    {
+      "split": "easy",
+      "uid": "m20241028164951181054",
+      "purpose": "上海→广州 3 天 3 人",
+      "constraints": 5
+    },
+    {
+      "split": "easy",
+      "uid": "m20241028164628833631",
+      "purpose": "武汉→成都 2 天 2 人",
+      "constraints": 5
+    },
+    {
+      "split": "easy",
+      "uid": "m20241028164819146853",
+      "purpose": "重庆→杭州 2 天 4 人",
+      "constraints": 7
+    }
+  ],
+  "frozen": true,
+  "notes": "development 为上海出发、目的地苏州或杭州、1–3 天的全部样本（easy 5 条 + human 2 条），由 python -m travel_agent.cases 筛出（2.5）。正式评测集合在阶段 4 冻结。synthetic fixture 不进入评测分母。 evaluation（6.7）：由 python -m travel_agent.cases --evaluation 生成，20 条（human 14 + easy 6），2–3 天、任意城市，排除 development；用 travel freeze --from evaluation 冻结后再跑 compare，冻结前不要拿它调提示词。constraints 只是隐藏约束的条数，供挑样本参考，内容不会进提示词。",
+  "frozen_at": "2026-12-02T08:12:09+00:00",
+  "frozen_from": "evaluation",
+  "frozen_code": {
+    "prompts": {
+      "driver.md": "e30b16a4bb79b1ff",
+      "guide.md": "66f66f0ebc700dd3",
+      "planner.md": "b9aef861526e3666",
+      "steward.md": "6a53b5b3b488266f"
+    },
+    "source_sha256": "b53aa30934a3ff79"
+  }
+}

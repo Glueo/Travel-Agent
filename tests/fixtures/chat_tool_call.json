@@ -1,0 +1,39 @@
+{
+  "choices": [
+    {
+      "finish_reason": "tool_calls",
+      "index": 0,
+      "message": {
+        "content": null,
+        "reasoning_content": "The user wants to query Hangzhou attractions with \"西湖\" in the name. The tool requires key, op, value. Likely key=\"name\", op=\"contains\", value=\"西湖\".",
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "function": {
+              "arguments": "{\"city\": \"杭州\", \"key\": \"name\", \"op\": \"contains\", \"value\": \"西湖\"}",
+              "name": "attractions_select"
+            },
+            "id": "call_00_f8snavd0zykmarrysvwemovl",
+            "type": "function"
+          }
+        ]
+      }
+    }
+  ],
+  "created": 1796117265,
+  "id": "chatcmpl-97940800bcc5acede66fba6f",
+  "model": "trae-cn/deepseek-v4.1-flash-max",
+  "object": "chat.completion",
+  "usage": {
+    "completion_tokens": 126,
+    "completion_tokens_details": {
+      "reasoning_tokens": 39
+    },
+    "prompt_tokens": 337,
+    "prompt_tokens_details": {
+      "cache_write_tokens": 0,
+      "cached_tokens": 0
+    },
+    "total_tokens": 463
+  }
+}
