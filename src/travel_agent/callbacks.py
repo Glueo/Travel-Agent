@@ -41,6 +41,7 @@ import threading
 import time
 from typing import Any, Protocol
 
+from .division import DIVISION_TOOL_NAMES, DIVISION_TOOLS
 from .parallel import DONE, TERMINAL, MultiAsk
 
 ROLES = ("steward", "guide", "driver")
@@ -66,9 +67,10 @@ PROPOSE_TOOL = {
     "description": ("把一版完整行程贴到群里，作为新的提案版本。你自己算同意这一版；"
                     "其他两人会被请来表态。三人都同意同一版，程序才会拿去判定。提交前最好先 check_plan。"),
     "inputSchema": {"type": "object", "properties": {
-        "plan": {"type": "object", "description": "完整行程 JSON，和最终格式完全相同（含 itinerary 列表）"},
+        "plan": {"type": "object", "description": ("完整行程 JSON，和最终格式完全相同（含 itinerary 列表）；"
+                                                   "用过 fill_routes 的可以省略，直接提交那份草稿")},
         "summary": {"type": "string", "description": "一句话说明这一版和上一版比改了什么"},
-    }, "required": ["plan"]},
+    }},
     "paging": False,
 }
 VOTE_TOOL = {
@@ -90,8 +92,8 @@ CHECK_TOOL = {
     "description": ("把一份完整行程交给程序自查，返回格式、八项常识检查、需求卡和候选规则下的可见问题。"
                     "不会改动群里的任何东西。"),
     "inputSchema": {"type": "object", "properties": {
-        "plan": {"type": "object", "description": "完整行程 JSON"},
-    }, "required": ["plan"]},
+        "plan": {"type": "object", "description": "完整行程 JSON；用过 fill_routes 的可以省略，直接查那份草稿"},
+    }},
     "paging": False,
 }
 _ITEM = {"type": "object", "properties": {
@@ -113,10 +115,14 @@ CARD_TOOL = {
     "description": ("把用户需求整理成需求卡，全组都会看到。可以多次调用，后一次覆盖前一次。"
                     "只写用户明确说过的硬要求，偏好写进 preferences。"),
     "inputSchema": {"type": "object", "properties": {
-        "card": {"type": "object", "description": ("需求卡：start_city、target_city、days、people_number、"
-                                                   "hard{budget, must_visit, attraction_types, must_eat, cuisines, "
-                                                   "hotel_features, intercity_transport, innercity_transport, other}、"
-                                                   "preferences{pace, notes}")},
+        "card": {"type": "object", "description": (
+            "需求卡：start_city、target_city、days、people_number、"
+            "hard{budget, must_visit, attraction_types, must_eat, cuisines, hotel_features, intercity_transport, "
+            "innercity_transport, other}、preferences{pace, notes}。取值：budget 是数字（元，全部人合计）或 null；"
+            "must_visit / attraction_types / must_eat / cuisines / hotel_features / other / notes 都是字符串列表；"
+            "intercity_transport 只能是 \"train\"、\"airplane\" 或 null；innercity_transport 只能是 \"walk\"、"
+            "\"metro\"、\"taxi\" 或 null；pace 只能是 \"relaxed\"、\"normal\"、\"intense\" 或 null。"
+            "用户没说的一律写 null 或空列表，不要写中文说明。")},
     }, "required": ["card"]},
     "paging": False,
 }
@@ -204,6 +210,39 @@ LESSON_TOOL = {
     "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]},
     "paging": False,
 }
+# -- strict roles (approach G): the steward owns the money ------------------------------------
+BUDGET_CATEGORIES = {"intercity": "城际交通", "hotel": "住宿", "food": "餐饮", "attractions": "门票",
+                     "local": "市内交通"}
+BUDGET_TOOL = {
+    "name": "set_budget",
+    "description": ("（管家专用）把总预算拆成五类上限并贴到群里：intercity 城际交通、hotel 住宿、food 餐饮、"
+                    "attractions 门票、local 市内交通（单位元，全部人数合计）。用户没给预算就按常理估一个并说明。"
+                    "导游和司机会按这个分配选东西；可以多次调用，后一次覆盖前一次。"),
+    "inputSchema": {"type": "object", "properties": {
+        **{key: {"type": "number", "minimum": 0, "description": f"{label}上限（元）"}
+           for key, label in BUDGET_CATEGORIES.items()},
+        "note": {"type": "string", "description": "一句话说明怎么分的"},
+    }, "required": list(BUDGET_CATEGORIES)},
+    "paging": False,
+}
+COST_TOOL = {
+    "name": "cost_breakdown",
+    "description": ("（管家专用）按五类算一版行程的实际花费，和预算分配、总预算对比，列出超支的类别。"
+                    "不传 plan 就算群里最新一版提案。别人问「钱够不够」「这家酒店贵不贵」时用它回答。"),
+    "inputSchema": {"type": "object", "properties": {
+        "plan": {"type": "object", "description": "完整行程 JSON（可省略：用最新提案）"},
+    }},
+    "paging": False,
+}
+BUDGET_TOOLS = (BUDGET_TOOL, COST_TOOL)
+# who to ask instead, when a strict role reaches for a tool that is not theirs
+TOOL_HINTS = {"propose_plan": ("driver", "排行程和提交方案是司机的事"),
+              "share_candidates": ("guide", "查地点、加候选是导游的事"),
+              "write_card": ("steward", "需求卡由管家维护"),
+              "set_budget": ("steward", "预算由管家分配"), "cost_breakdown": ("steward", "算钱是管家的事"),
+              "choose_hotel": ("steward", "住宿由管家按预算选定"), "share_day_outline": ("guide", "每天的游览骨架由导游排"),
+              "fill_routes": ("driver", "补路线和费用是司机的事")}
+ROLE_LABEL = {"steward": "管家", "guide": "导游", "driver": "司机"}
 STAGE9_TOOLS = (HOLD_TOOL, HANDOFF_TOOL, NOTE_TOOL, READ_TOOL, SEARCH_THREAD_TOOL)
 OPTIONAL_TOOLS = {"review": REVIEW_TOOL, "evidence": EVIDENCE_TOOL, "notebook": WRITE_NOTE_TOOL,
                   "cues": LESSON_TOOL}
@@ -211,12 +250,29 @@ OPTIONAL_TOOLS = {"review": REVIEW_TOOL, "evidence": EVIDENCE_TOOL, "notebook": 
 COMMON_TOOLS = (ASK_TOOL, PROPOSE_TOOL, VOTE_TOOL, CHECK_TOOL)
 ROLE_EXTRA_TOOLS = {"steward": (CARD_TOOL,), "guide": (SHARE_TOOL,), "driver": ()}
 CHAT_TOOL_NAMES = frozenset(tool["name"] for tool in (*COMMON_TOOLS, SHARE_TOOL, CARD_TOOL, *STAGE9_TOOLS,
-                                                      *OPTIONAL_TOOLS.values()))
+                                                      *OPTIONAL_TOOLS.values(), *BUDGET_TOOLS)) | DIVISION_TOOL_NAMES
+
+
+def boundary_hint(role: str, name: str) -> str:
+    """Strict roles: the refusal tells the role whom to ask instead of just saying no."""
+    from .roles import TOOL_OWNER
+    owner, why = TOOL_HINTS.get(name, (TOOL_OWNER.get(name), None))
+    if owner is None or owner == role:
+        return f"{ROLE_LABEL.get(role, role)}不能使用 {name}"
+    why = why or {"guide": "景点、餐厅、住宿的查询（含营业时间、坐标、价格）归导游",
+                  "driver": "城际交通和路线归司机"}[owner]
+    return (f"越权：{ROLE_LABEL.get(role, role)}不能使用 {name}（{why}）。"
+            f"请用 ask 问 @{ROLE_LABEL[owner]}，或在回复里单独一行 @{ROLE_LABEL[owner]} 请 TA 处理。")
 
 
 def tools_for(role: str, options: frozenset[str] | set[str] = frozenset(), *, stage9: bool = True) -> list[dict]:
     """The chat tools one role may call; `options` switches on the optional ones."""
     tools = [*COMMON_TOOLS, *ROLE_EXTRA_TOOLS[role]]
+    if "strict" in options:  # approach G: only the driver proposes; the steward owns the budget tools
+        tools = [tool for tool in tools if tool["name"] != "propose_plan" or role == "driver"]
+        if role == "steward":
+            tools += BUDGET_TOOLS
+        tools += DIVISION_TOOLS[role]  # the guide outlines days, the steward picks the hotel, code fills routes
     if stage9:
         tools += STAGE9_TOOLS
     tools += [OPTIONAL_TOOLS[name] for name in ("review", "evidence", "notebook", "cues") if name in options]
@@ -252,7 +308,8 @@ class Invocation:
 class CallbackHub:
     """Credentials + dispatch for the chat tools (Cat Café callback routes)."""
 
-    EXTRA = frozenset(tool["name"] for tool in (*STAGE9_TOOLS, *OPTIONAL_TOOLS.values()))
+    EXTRA = frozenset(tool["name"] for tool in (*STAGE9_TOOLS, *OPTIONAL_TOOLS.values(), *BUDGET_TOOLS)) \
+        | DIVISION_TOOL_NAMES
 
     def __init__(self, room: Room, *, options: frozenset[str] | set[str] = frozenset(), stage9: bool = True):
         self.room = room
@@ -298,6 +355,8 @@ class CallbackHub:
             return {"status": "forbidden", "error": "stale_invocation：这次发言已经结束或凭证无效，工具调用被拒绝"}
         allowed = {tool["name"] for tool in self.tools(invocation.role)}
         if name not in allowed:
+            if "strict" in self.options:
+                return self.room.boundary_refused(invocation, name)
             return {"status": "forbidden", "error": f"{invocation.role} 不能使用 {name}"}
         with self._lock:
             key = (invocation.role, name)
@@ -340,6 +399,9 @@ class CallbackHub:
                 return {"status": "invalid_input", "error": "card 必须是 JSON 对象"}
             return self.room.tool_card(invocation, card)
         plan = _object(arguments.get("plan"))
+        if plan is None and arguments.get("plan") is None:  # no plan given: the role's fill_routes draft
+            draft = getattr(self.room, "draft_for", None)
+            plan = draft(invocation) if callable(draft) else None
         if plan is None or not isinstance(plan.get("itinerary"), list):
             return {"status": "invalid_input", "error": "plan 必须是完整行程的 JSON 对象（含 itinerary 列表）"}
         if name == "propose_plan":
@@ -387,6 +449,8 @@ class ChatDesk:
         if name in CHAT_TOOL_NAMES:
             return self.hub.call(self.invocation.id, self.invocation.token, name, arguments, self.evidence)
         result = self.base.call(name, arguments, **paging)
+        if result.get("status") == "forbidden" and "strict" in self.hub.options:
+            return self.hub.room.boundary_refused(self.invocation, name)
         with self.hub._lock:
             key = (self.role, name)
             self.hub.usage[key] = self.hub.usage.get(key, 0) + 1

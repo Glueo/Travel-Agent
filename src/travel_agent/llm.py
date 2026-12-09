@@ -26,6 +26,25 @@ def resolve_base_url(base_url: str | None = None) -> str:
     return base_url or os.environ.get(BASE_URL_ENV) or DEFAULT_BASE_URL
 
 
+EFFORTS = ("minimal", "low", "medium", "high")
+
+
+def split_effort(model: str) -> tuple[str, str | None]:
+    """"name#high" -> ("name", "high"); a plain name has no effort."""
+    name, sep, effort = model.partition("#")
+    if not sep:
+        return model, None
+    if effort not in EFFORTS:
+        raise ValueError(f"unknown reasoning effort {effort!r} in {model!r}; use one of {list(EFFORTS)}")
+    return name, effort
+
+
+def with_effort(model: str, effort: str | None) -> str:
+    """The inverse of split_effort; "default" or None leaves the model plain."""
+    name = split_effort(model)[0]
+    return f"{name}#{effort}" if effort and effort != "default" else name
+
+
 class LLMError(RuntimeError):
     """The gateway could not be reached or answered with an error."""
 
@@ -43,17 +62,24 @@ def build_request(
     base_url: str | None = None,
     max_tokens: int = 2048,
 ) -> urllib.request.Request:
-    """Package one chat-completions call as an HTTP request without sending it."""
+    """Package one chat-completions call as an HTTP request without sending it.
+
+    A model written as "name#effort" (e.g. "auto/gpt-6.1-terra#high") is sent as model "name"
+    with reasoning_effort "effort", so a role's thinking level travels with its model name.
+    """
     if not model:
         raise ValueError("model is required")
     if not isinstance(messages, list) or not messages:
         raise ValueError("messages must be a nonempty list")
+    model, effort = split_effort(model)
     payload: dict[str, Any] = {
         "model": model,
         "messages": messages,
         "max_tokens": max_tokens,
         "stream": False,
     }
+    if effort:
+        payload["reasoning_effort"] = effort
     if tools:
         payload["tools"] = tools
     return urllib.request.Request(

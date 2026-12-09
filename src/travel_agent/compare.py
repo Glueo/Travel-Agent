@@ -45,6 +45,9 @@ APPROACHES = {
     # stage 8: the peer group chat (chatroom.py); max_repairs 1 = the judge may rule twice, like D
     "F": {"mode": "chat", "max_repairs": 1, "name": "三人对等群聊 + 共识后判定（并行）", "chat": {"workers": 3}},
     "F1": {"mode": "chat", "max_repairs": 1, "name": "三人对等群聊 + 共识后判定（固定顺序）", "chat": {"workers": 1}},
+    # strict roles: F with narrow per-role tools, cross-role questions and a steward who owns the budget
+    "G": {"mode": "chat", "max_repairs": 1, "name": "三人群聊 + 职责收窄（越权须问人，并行开工）",
+          "chat": {"workers": 3, "strict_roles": True}},
     # stage 9: F with every Cat Café alignment switch that changes behaviour (docs/chat-mechanisms.md)
     "F0": {"mode": "chat", "max_repairs": 1, "name": "F 但每轮冷启动（阶段 8 的上下文方式）",
            "chat": {"workers": 3, "session": "fresh"}},
@@ -194,9 +197,13 @@ def render_comparison(results: dict[str, dict[str, Any]], cases: int, code: dict
 def run_compare(config: Config, cases: list[dict[str, str]], runners: dict[str, RunOne], *,
                 code: dict[str, Any] | None = None,
                 progress: Callable[[str], None] | None = None, workers: int = 1,
-                repeats: int = 1, resume: Path | None = None) -> dict[str, Any]:
+                repeats: int = 1, resume: Path | None = None, folder: Path | None = None,
+                stop: threading.Event | None = None) -> dict[str, Any]:
     """resume=<compare folder>: keep every finished case, rerun only interrupted and
-    gateway-failed ones (status "error"), then rebuild the table from all rows."""
+    gateway-failed ones (status "error"), then rebuild the table from all rows.
+    folder: where a new comparison is written (default runs/compare-<time>).
+    stop: set it from another thread (the web page's stop button) to end the comparison
+    like a Ctrl+C: running cases stop, the rest are left for resume."""
     if repeats < 1:
         raise ValueError("repeats must be >= 1")
     if resume is not None:
@@ -204,10 +211,10 @@ def run_compare(config: Config, cases: list[dict[str, str]], runners: dict[str, 
         if not folder.is_dir():
             raise ValueError(f"{folder} is not a compare folder")
     else:
-        folder = Path(config.runs_dir) / f"compare-{datetime.now(timezone.utc):%Y%m%dT%H%M%S}"
+        folder = Path(folder or Path(config.runs_dir) / f"compare-{datetime.now(timezone.utc):%Y%m%dT%H%M%S}")
         folder.mkdir(parents=True, exist_ok=False)
     results: dict[str, dict[str, Any]] = {}
-    stop = threading.Event()  # one Ctrl+C stops every remaining run and approach
+    stop = stop or threading.Event()  # one Ctrl+C stops every remaining run and approach
     interrupted = forced = False
     for label, run_one in runners.items():
         name = f"{label} {APPROACHES[label]['name']}"

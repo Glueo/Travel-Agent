@@ -18,10 +18,13 @@
 - 两种 @：回复行首 @ 进入对方信箱串行处理（`mentions.py`）；`ask` 工具发起异步提问，立即返回编号继续干活，对方答完后自动汇总成新消息，避免互相等待造成死锁（`callbacks.py` 中的提问状态机，含幂等、超时、迟到答复）。
 - 消息队列（`mailbox.py`）：唯一入队入口，负责去重合并、跳数上限、每人回合上限、排队上限和防乒乓（同一对角色来回推送超过阈值先警告后阻断）；同一角色串行、不同角色并行；失败的任务放回队首重试一次。
 - 回调鉴权：每个回合签发独立的 invocation id 和 token，回合结束即吊销，过期回合的工具调用会被拒绝。
-- 协作细节：持球等待（`hold_ball`）、假终局检测（说了「交给某某」却没有真正路由时提醒）、新鲜度闸门（提方案前有未读新消息先返回预览）、用户中途插话（加急插队）、私聊提问、结构化交接。
+- 职责收窄与分工（做法 G，`--chat-roles strict`，见 [docs/strict-roles.md](docs/strict-roles.md)）：司机只查城际交通、决定顺序和时间；导游查地点并排每日骨架；管家拆预算、选住宿、核算每版花费；伸手用别人的工具会被程序拒绝，并提示该去问谁。相邻地点之间的路线和全部计费字段由程序调用官方 goto 补齐（`division.py` 的 `fill_routes`），结果存成草稿，提交时不必重发整版方案。
+- 后台消息调度队列：@、`ask` 和程序通知都先进队列，空出来的角色取走自己的条目开一轮；页面上实时显示每个条目从排队、执行到处理完（或失败回队、被拒）的过程。
+- 协作细节：等待条件（`hold_ball`）、假终局检测（说了「交给某某」却没有真正路由时提醒）、新鲜度闸门（提方案前有未读新消息先返回预览）、用户中途插话（加急插队）、私聊提问、结构化交接。
 
 **上下文与记忆**
 - 会话延续（`chatkit.py`）：每个角色保留自己的对话，第一次发言看全量材料，之后只看增量；旧工具结果折叠成摘要；群规常驻系统提示词，保证每轮的提示词前缀逐字不变。
+- 按角色配置会话策略：做法 G 里管家每轮全新、只看现状，导游和司机延续会话并分别设封存阈值；回合结束后大段工具参数折叠成摘要；群聊记录按字数预算从新往旧取，长消息保留头尾。
 - 上下文预算（`context.py`）：接近上限时压缩或封存会话，并让角色写五段式交接说明，新会话从交接说明接着做。
 - 按需加载与检索：Skills 按需展开规则（`skills.py`）；`read_messages`、`search_thread` 先看摘要、需要时再读全文。
 - 记忆（`memory.py`、`lessons.py`）：角色笔记本、运行后反思、从开发集运行中归纳经验笔记，人工审核后冻结才能使用，并防止评测题泄漏进经验。
@@ -36,8 +39,8 @@
 - 评测防泄漏：隐藏约束只在评测子进程里使用，模型和修复环节都看不到；`--feedback oracle` 是有意的作弊对照，产物里会显式标记。
 - 实验设计：开发集和冻结评测集分开，冻结时记录提示词和源码指纹；多次重复报告均值和范围，用 bootstrap 置信区间和 McNemar 配对检验判断差异是否显著（`stats.py`）；失败样本计入分母。
 - 可观测：每次运行一个目录，保存模型可见输入、完整对话、工具轨迹、每一版行程和核查结果；trace span 与摩擦指标（`telemetry.py`）。
-- 产品界面：本地 Web 群聊界面（HTTP + SSE 实时推送，支持回放和插话）；MCP 服务器把库存工具和群聊工具开放给外部 MCP 客户端。
-- 测试：约 450 个测试，用假模型和假工具覆盖调度、并发、超时、中断和失败路径。
+- 产品界面：本地 Web 群聊界面（HTTP + SSE 实时推送，支持回放和插话），兼做评测台：按角色选模型和思考强度、自由输入 / 样本测试 / 批量评测、批量看板（协作过程、通过率、对照组、逐例回放）、实时消息调度队列；停止按钮能打断正在等待的模型调用；MCP 服务器把库存工具和群聊工具开放给外部 MCP 客户端。
+- 测试：约 470 个测试，用假模型和假工具覆盖调度、并发、超时、中断和失败路径。
 
 ## 做法与对照
 
@@ -49,6 +52,7 @@
 | D 三角色 + 自查互问 | 在 C 的基础上，司机交出前可用 `check_plan` 自查，可用 `ask` 向导游/管家提问 |
 | C16（消融） | 即 C，但司机预算和 D 相同（16 轮 / 50 次），用来区分「预算」和「自查互问」各自的作用 |
 | F 对等群聊 | 三人在群里自由 @、提问、提方案、投票，全票后交裁判（`--mode chat`，见 [docs/peer-chat.md](docs/peer-chat.md)） |
+| G 职责收窄的群聊 | F + 程序强制的职责边界和分工：司机排顺序和时间、导游排每日骨架、管家管预算和住宿，路线和计费由程序补齐（`--mode chat --chat-roles strict`，见 [docs/strict-roles.md](docs/strict-roles.md)） |
 
 ## 架构
 
@@ -147,7 +151,7 @@ python -m pytest -q
 
 ### 5. 接入模型
 
-模型通过任意 OpenAI 兼容的 chat completions 接口调用（OpenAI、DeepSeek、Kimi、智谱等官方接口或本地网关均可），默认地址 `http://127.0.0.1:8787/v1`，用环境变量 `TRAVEL_LLM_BASE_URL` 改成你自己的地址；单次请求超时用 `TRAVEL_LLM_TIMEOUT`（秒）。各角色用哪个模型写在 `travel.toml` 的 `[models]`，模型名按你的网关填写。需要鉴权的服务把 key 放进环境变量 `TRAVEL_LLM_API_KEY`，会以 `Authorization: Bearer <key>` 发送；key 只从环境变量读取，不写进配置文件和运行产物。例如：
+模型通过任意 OpenAI 兼容的 chat completions 接口调用（OpenAI、DeepSeek、Kimi、智谱等官方接口或本地网关均可），默认地址 `http://127.0.0.1:8787/v1`，用环境变量 `TRAVEL_LLM_BASE_URL` 改成你自己的地址；单次请求超时用 `TRAVEL_LLM_TIMEOUT`（秒）。各角色用哪个模型写在 `travel.toml` 的 `[models]`，模型名按你的网关填写。模型名后面可以加思考强度，例如 `some-model#high`（可选 minimal / low / medium / high），发送时会变成 `reasoning_effort`。需要鉴权的服务把 key 放进环境变量 `TRAVEL_LLM_API_KEY`，会以 `Authorization: Bearer <key>` 发送；key 只从环境变量读取，不写进配置文件和运行产物。例如：
 
 ```bash
 export TRAVEL_LLM_BASE_URL="https://api.example.com/v1"
@@ -161,6 +165,7 @@ python -m travel_agent run                       # B：单规划师 + 最多修�
 python -m travel_agent run --max-repairs 0       # A：不修复
 python -m travel_agent run --mode team           # C：三角色
 python -m travel_agent run --mode chat           # F：三人对等群聊
+python -m travel_agent run --mode chat --chat-roles strict   # G：职责收窄的群聊
 ```
 
 结果在命令输出的 `run_dir`：`itinerary.md` 是中文行程表，`report.md` 是核查报告和版本历史。
@@ -172,6 +177,13 @@ python -m travel_agent serve          # 打开 http://127.0.0.1:8765 ，加 --op
 ```
 
 在聊天框里输入旅行需求（或从「样本」下拉选一条数据集样本），管家、导游、司机会像群成员一样依次发言、互相 @；每次工具调用、查询结果、核查报告都能点开看完整内容，正在跑的过程通过 SSE 实时推送，左侧可以打开 `runs/` 里的任何一次运行回放（命令行跑的也行）。自由输入的需求没有隐藏约束，按格式和八项检查判定，页面会标明。只用 Python 标准库，没有新增依赖。
+
+页面上有三种模式：群聊并行（做法 G，默认）、@串行（做法 D）、单规划师（做法 B）。
+
+- **模型设置**（右上角）：网关地址，每个角色的模型和思考强度，每个角色可以先测一下能不能用。
+- **输入框三种用法**：自由输入、样本测试（开发集和冻结评测集）、批量评测。
+- **批量评测看板**：进度、协作过程（提问、派活、越权拦截、预算工具调用、提案版本、共识率）、通过率和指标，可以选以前任意一组做对照；点逐例结果的状态就在群聊里回放；运行中可以跟随群聊、可以停止。
+- **消息调度队列**（群聊运行时在下方）：每个条目的状态（排队中 → 执行中 → 已处理，失败回队、被拒）、来源、谁派给谁、等了多久，以及三个角色是空闲、执行中还是在等待；执行中的角色可以「停下」。
 
 ## 可选的协作增强
 
@@ -205,7 +217,8 @@ python -m travel_agent compare --approaches A,B,C16,D --repeats 3 --workers 4   
 | `run` / `batch` 的协作增强开关 | `--parallel-ask` `--drafts N` `--stream` `--context none\|compress\|handoff\|hybrid` `--skills` `--cross-review` `--lessons <文件>` `--fallback`，默认全关 |
 | `travel mcp [--role guide]` | 把该角色的库存工具作为 MCP 服务器（stdio JSON-RPC）提供给 Claude Code 等客户端 |
 | `travel lessons collect\|approve\|archive\|freeze\|show` | 从开发集运行整理经验笔记，人工审核后冻结才能用 |
-| `travel serve [--port 8765] [--open]` | 启动群聊界面：发起 team/single 运行并实时观看，回放 `runs/` |
+| `travel serve [--port 8765] [--open]` | 启动群聊界面：选模型和思考强度，自由输入 / 样本测试 / 批量评测，实时观看群聊和调度队列，回放 `runs/` |
+| `run` / `batch` 的群聊开关 | `--mode chat` 是做法 F；再加 `--chat-roles strict` 是做法 G；其余 `--chat-*` 开关见 [docs/chat-mechanisms.md](docs/chat-mechanisms.md) |
 | `python -m travel_agent.cases [--evaluation]` | 从 easy/human CSV 重新筛出开发集（上海→苏杭 1–3 天），或按规则抽出 20 条评测集 |
 
 全局 `--config` 放在子命令前，配置中的路径相对配置文件解析。
@@ -238,6 +251,8 @@ travel-agent/
     diagnostics.py / experiment.py  环境诊断；离线核查与 smoke
     live.py / timeline.py     运行过程的观察点（无观察者时不做事）；事件、消息、产物 → 群聊条目
     server.py / web/          群聊界面的本地服务（HTTP + SSE）与单页前端
+    evalboard.py              页面上的模型设置、批量评测与看板数据
+    division.py               做法 G 的分工：每日骨架、选住宿、程序补路线和计费（fill_routes）
     parallel.py               多目标问答状态机、角色槽位、按完成顺序收结果
     context.py                上下文预算：压缩 / 交接 / 混合，session_search
     skills.py                 按需加载的规则技能
@@ -246,7 +261,7 @@ travel-agent/
     resilience.py             熔断器与备用模型
     mcp_server.py             MCP 服务器（stdio）
     features.py               协作增强开关
-    chatroom.py               对等群聊：开场、调度、提案投票、裁判、看门狗、快照
+    chatroom.py               对等群聊：开场、调度、提案投票、裁判、看门狗、快照、职责边界、消息调度队列
     mailbox.py / mentions.py  信箱队列（去重、上限、防乒乓）；@ 解析
     callbacks.py              群聊工具的回调接口与鉴权、异步提问状态机
     chatkit.py / memory.py    会话延续、持球、名单、交接；笔记本、反思、经验

@@ -95,7 +95,7 @@ def test_two_tool_rounds_then_answer():
     assert [m["role"] for m in last] == ["system", "user", "assistant", "tool", "assistant", "tool"]
     assert last[3]["tool_call_id"] == "c0" and "西湖风景名胜区" in last[3]["content"]
     assert result.usage == {"model_calls": 3, "tool_calls": 2,
-                            "prompt_tokens": 50, "completion_tokens": 21, "total_tokens": 71}
+                            "prompt_tokens": 50, "completion_tokens": 21, "total_tokens": 71, "cached_tokens": None}
     assert [step["tool"] for step in result.proposal["trace"]] == ["attractions_select"] * 2
 
 

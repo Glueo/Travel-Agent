@@ -19,6 +19,7 @@ Nothing here decides anything about the plan; it only describes what happened.
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 import re
 from typing import Any
@@ -83,7 +84,7 @@ def summarize_report(report: dict[str, Any]) -> tuple[bool, str]:
 STAGE9_EVENTS = {
     "freshness_held": lambda d: f"（新鲜度闸门）{ROLE_NAMES.get(d.get('role'), d.get('role'))}的 {d.get('tool')} "
                                 f"被拦下：开始发言后群里多了 {d.get('unseen')} 条新消息",
-    "hold_woken": lambda d: f"（持球到点）叫醒{ROLE_NAMES.get(d.get('role'), d.get('role'))}：{d.get('next_step')}",
+    "hold_woken": lambda d: f"（等待结束）叫醒{ROLE_NAMES.get(d.get('role'), d.get('role'))}：{d.get('next_step')}",
     "session_sealed": lambda d: f"（会话封存）{ROLE_NAMES.get(d.get('role'), d.get('role'))}的对话过长已封存，"
                                 f"下次从第 {d.get('generation')} 段开始",
     "watchdog_stop": lambda d: f"（看门狗）{ROLE_NAMES.get(d.get('role'), d.get('role'))}这次发言超过 "
@@ -110,11 +111,13 @@ class Timeline:
 
     # -- helpers ---------------------------------------------------------------
     def _add(self, out: list, kind: str, role: str, text: str, *, mentions=(), detail=(), status=None,
-             time=None) -> int:
+             time=None, tag=None) -> int:
         self.seq += 1
         item = {"seq": self.seq, "kind": kind, "role": role, "name": ROLE_NAMES.get(role, role), "text": text,
                 "mentions": list(mentions), "detail": [d for d in detail if d is not None],
                 "status": status, "stage": self.stage, "time": time}
+        if tag:  # group-chat message type (ask, plan, vote, budget, refused…) for the page to badge
+            item["tag"] = tag
         out.append({"op": "add", "item": item})
         return self.seq
 
@@ -140,7 +143,10 @@ class Timeline:
         elif event.startswith("mailbox_"):
             pass  # queue bookkeeping: in events.jsonl for replaying, too noisy for the chat view
         elif event in STAGE9_EVENTS:  # stage 9: what the room did behind the scenes, as small notes
-            self._add(out, "system", "system", STAGE9_EVENTS[event](payload), status="warning", time=time)
+            if event.startswith("hold_"):  # waiting and waking are bookkeeping: a quiet line
+                self._add(out, "stage_end", payload.get("role") or "system", STAGE9_EVENTS[event](payload), time=time)
+            else:
+                self._add(out, "system", "system", STAGE9_EVENTS[event](payload), status="warning", time=time)
         elif event.endswith("_started") and event != "validation_started":
             if event.startswith("ask_") and self.stage:  # a question asked from inside the driver's loop
                 self._outer.append((self.stage, self.role))
@@ -219,6 +225,9 @@ class Timeline:
         if kind in ("say", "error"):  # the reply itself already appeared as the role's message
             return
         role = self.CHAT_AUTHORS.get(author, author)
+        if kind == "hold":  # waiting is bookkeeping, not conversation: a quiet line, not a chat bubble
+            self._add(out, "stage_end", role, payload.get("text") or "", time=time)
+            return
         status = {"judge": "ok" if "判定通过" in (payload.get("text") or "") else "warning",
                   "refused": "warning", "nudge": "warning",
                   # stage 9: routing hints, the pre-judge gate and review, a held ball
@@ -226,7 +235,7 @@ class Timeline:
                   "review": "ok" if "通过" in (payload.get("text") or "") else "warning"}.get(kind)
         mentions = payload.get("targets") or []
         self._add(out, "say" if role in ("steward", "guide", "driver", "user") else "system", role,
-                  payload.get("text") or "", mentions=mentions, status=status, time=time)
+                  payload.get("text") or "", mentions=mentions, status=status, time=time, tag=kind)
 
     def _on_context(self, data, out):  # stage 7.4: the context window was folded or restarted
         before, after = data.get("before") or {}, data.get("after") or {}
@@ -469,6 +478,9 @@ def replay(run_dir: Path) -> list[dict[str, Any]]:
     return ops
 
 
+STALE_SECONDS = 30 * 60  # no new event for this long: the run is not really running any more
+
+
 def list_runs(runs_dir: Path, limit: int = 200) -> list[dict[str, Any]]:
     """Newest first: what the sidebar shows for each run directory."""
     rows = []
@@ -476,7 +488,13 @@ def list_runs(runs_dir: Path, limit: int = 200) -> list[dict[str, Any]]:
         manifest = _json(_read(path) or "") or {}
         request = _json(_read(path.parent / "planner/input.json") or "") or {}
         summary = manifest.get("summary") or {}
-        rows.append({"run_id": path.parent.name, "mode": manifest.get("mode"), "status": manifest.get("status"),
+        status = manifest.get("status")
+        if status == "running":  # a run whose process died stays "running" on disk; call it interrupted
+            events = path.parent / "events.jsonl"
+            last = (events if events.exists() else path).stat().st_mtime
+            if time.time() - last > STALE_SECONDS:
+                status = "interrupted"
+        rows.append({"run_id": path.parent.name, "mode": manifest.get("mode"), "status": status,
                      "started_at": manifest.get("started_at"), "uid": request.get("uid") or summary.get("uid"),
                      "request": request.get("nature_language"), "target_city": request.get("target_city"),
                      "days": request.get("days"), "plan_passed": summary.get("plan_passed")})

@@ -133,7 +133,8 @@ def run_team(
                 **report_flags(state["report"]),
                 "repairs_used": state["repairs_used"], "planner_status": state["planner_status"],
                 "model_calls": usage["model_calls"], "tool_calls": usage["tool_calls"],
-                "total_tokens": usage["total_tokens"], "elapsed_seconds": summary["elapsed_seconds"],
+                "total_tokens": usage["total_tokens"], "cached_tokens": usage.get("cached_tokens"),
+                "elapsed_seconds": summary["elapsed_seconds"],
                 "self_checks": state["self_checks"], "asks": state["asks"],
                 **({"features": sorted(key for key, value in features.items() if value not in (None, False, 1, "none")
                                        and key not in ("ask_timeout", "context_budget")),

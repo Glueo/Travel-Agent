@@ -155,6 +155,8 @@ def run_batch(config: Config, cases: list[dict[str, str]], run_one: RunOne, *,
     finally:
         if pool is not None and not interrupted:
             pool.shutdown(wait=False, cancel_futures=True)
+    if not interrupted and stop.is_set() and len(rows) < len(cases):
+        interrupted = True  # stopped from another thread (the web page), not by Ctrl+C
 
     if interrupted:
         with lock:

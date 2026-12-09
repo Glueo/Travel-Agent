@@ -7,6 +7,9 @@ Step 1.5: `ChatProvider`, the bounded tool loop (model -> tools -> model ... -> 
 
 from __future__ import annotations
 
+import contextvars
+import threading
+
 import copy
 import json
 from dataclasses import dataclass
@@ -166,6 +169,37 @@ def compact_result(result: dict[str, Any], max_chars: int) -> str:
     return text
 
 
+class ModelCallStopped(Exception):
+    """The turn was stopped (stop button, cancel, a decided room) while a model call was in flight."""
+
+
+def interruptible(call: Callable[[], Any], cancel: Event, poll: float = 0.2) -> Any:
+    """Run a blocking gateway call in a helper thread and give up waiting the moment `cancel` is set, so a
+    stop takes effect in under a second instead of after the call (up to minutes with retries). The
+    abandoned request finishes in the background and its answer is dropped."""
+    if cancel.is_set():
+        raise ModelCallStopped()
+    box: dict[str, Any] = {}
+    done = Event()
+
+    def target() -> None:
+        try:
+            box["value"] = call()
+        except BaseException as exc:  # noqa: BLE001 - re-raised in the caller's thread
+            box["error"] = exc
+        finally:
+            done.set()
+
+    context = contextvars.copy_context()  # keep the live observer: fallback notices still reach the page
+    threading.Thread(target=context.run, args=(target,), name="travel-model-call", daemon=True).start()
+    while not done.wait(poll):
+        if cancel.is_set():
+            raise ModelCallStopped()
+    if "error" in box:
+        raise box["error"]
+    return box["value"]
+
+
 class ChatProvider:
     """One role's bounded tool loop over an OpenAI-compatible model (contracts.Provider)."""
 
@@ -225,7 +259,7 @@ class _Loop:
         self.trace: list[dict[str, Any]] = []
         self.error_counts: dict[tuple[str, str], int] = {}
         self.usage = {"model_calls": 0, "tool_calls": 0,
-                      "prompt_tokens": None, "completion_tokens": None, "total_tokens": None}
+                      "prompt_tokens": None, "completion_tokens": None, "total_tokens": None, "cached_tokens": None}
 
     def add_message(self, message: dict[str, Any]) -> None:
         if self.ctx is not None:
@@ -240,7 +274,7 @@ class _Loop:
 
     def call_model(self, schemas: list[dict[str, Any]]) -> dict[str, Any]:
         if not self.p.stream:
-            return self.p.chat(self.p.model, self.window, schemas or None)
+            return interruptible(lambda: self.p.chat(self.p.model, self.window, schemas or None), self.cancel)
         role = self.task.role
         return self.p.chat(self.p.model, self.window, schemas or None, cancel=self.cancel,
                            on_delta=lambda text: emit("delta", role=role, text=text))
@@ -264,6 +298,10 @@ class _Loop:
             value = usage.get(key)
             if isinstance(value, int):
                 self.usage[key] = (self.usage[key] or 0) + value
+        details = usage.get("prompt_tokens_details")
+        cached = details.get("cached_tokens") if isinstance(details, dict) else usage.get("prompt_cache_hit_tokens")
+        if isinstance(cached, int):  # prompt tokens the gateway served from its cache (billed far cheaper)
+            self.usage["cached_tokens"] = (self.usage["cached_tokens"] or 0) + cached
 
     # -- main loop -------------------------------------------------------------
     def execute(self) -> AgentResult:
@@ -292,6 +330,8 @@ class _Loop:
                 body = self.call_model(schemas)
                 self.usage["model_calls"] += 1
                 reply = llm.parse_reply(body)
+            except ModelCallStopped:
+                return self.finish("cancelled", error="stopped during a model call")
             except llm.LLMError as exc:
                 return self.finish("failed", error=f"model call failed: {exc}")
             self.add_usage(reply.usage)

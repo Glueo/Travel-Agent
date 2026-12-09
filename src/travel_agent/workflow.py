@@ -32,7 +32,7 @@ from .official import validate_plan
 from .tools import ToolService
 
 FeedbackMode = Literal["user", "oracle"]
-USAGE_KEYS = ("model_calls", "tool_calls", "prompt_tokens", "completion_tokens", "total_tokens")
+USAGE_KEYS = ("model_calls", "tool_calls", "prompt_tokens", "completion_tokens", "total_tokens", "cached_tokens")
 
 
 def report_flags(report: dict[str, Any] | None) -> dict[str, bool]:
@@ -103,7 +103,8 @@ def run_single(
                 **report_flags(final.get("report")),
                 "repairs_used": state["repairs_used"], "planner_status": state["planner_status"],
                 "model_calls": usage["model_calls"], "tool_calls": usage["tool_calls"],
-                "total_tokens": usage["total_tokens"], "elapsed_seconds": summary["elapsed_seconds"],
+                "total_tokens": usage["total_tokens"], "cached_tokens": usage.get("cached_tokens"),
+                "elapsed_seconds": summary["elapsed_seconds"],
                 "run_dir": str(run.path), **({"error": error} if error else {})}
 
     def invoke(stage: str, task: AgentTask) -> AgentResult:

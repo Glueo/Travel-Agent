@@ -280,6 +280,9 @@ def add_chat_arguments(command):
     stage9.add_argument("--chat-gate", action="store_true", help="交付门禁：一致通过的版本必须有 check_plan 自查通过的记录")
     stage9.add_argument("--chat-review", action="store_true", help="交付前审查：判定前由非提案人用全新上下文对照用户原话审一遍")
     stage9.add_argument("--chat-strict", action="store_true", help="反对必须给依据并引用原文；管家同意前必须写过需求卡")
+    stage9.add_argument("--chat-roles", choices=["open", "strict"], default="open",
+                        help="strict：职责收窄（做法 G）——司机只能查交通和路线，营业时间/坐标/价格要问导游，"
+                             "钱归管家（set_budget / cost_breakdown），只有司机能提交方案；越权会被拒绝并提示去问谁")
     stage9.add_argument("--chat-evidence", action="store_true", help="证据库：可用 search_evidence 搜以前开发样本的运行记录")
     stage9.add_argument("--chat-notebook", action="store_true", help="角色笔记本：write_note，冷启动时看到自己最近的笔记")
     stage9.add_argument("--chat-reflect", action="store_true", help="运行结束后每个角色写一段复盘（多 3 次模型调用）")
@@ -298,6 +301,7 @@ def chat_settings(args):
             "token_budget": args.chat_token_budget or None,
             "session": args.chat_session, "opening": args.chat_opening, "gate": args.chat_gate,
             "review": args.chat_review, "strict_objections": args.chat_strict, "evidence": args.chat_evidence,
+            "strict_roles": getattr(args, "chat_roles", "open") == "strict",
             "notebook": args.chat_notebook, "reflect": args.chat_reflect,
             "lessons": str(args.chat_lessons) if args.chat_lessons else None,
             "turn_timeout": args.chat_turn_timeout or None, "callback_port": args.chat_callback_port,

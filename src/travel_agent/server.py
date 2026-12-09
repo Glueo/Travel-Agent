@@ -13,6 +13,14 @@ still marked "running" on disk is re-replayed every two seconds so it can be wat
     GET  /api/runs/<id>/stream      SSE: {"op": "add"|"update", ...} items, then event "end"
     GET  /api/runs/<id>/timeline    the same items as one JSON list
     POST /api/runs/<id>/cancel      ask a live run to stop at its next model call
+  model settings and batch evaluation (evalboard.py):
+    GET  /api/gateway/models?url=   model ids the gateway offers
+    POST /api/gateway/ping          {"url", "model", "effort"}: one tiny call to see whether a model answers
+    POST /api/runs and /api/batches take "settings": {"gateway", "models": {role}, "efforts": {role}}
+    GET  /api/batches               runs/compare-* folders, newest first, with progress and pass rates
+    POST /api/batches               {"settings", "approaches", "set", "repeats", "workers", "name"}
+    GET  /api/batches/<name>        one comparison with every case
+    POST /api/batches/<name>/stop   stop a running comparison (like Ctrl+C)
   stage 9 (chat mode, live runs only):
     GET  /api/runs/<id>/status      queues, who is speaking, holds, votes, session sizes, counters
     POST /api/runs/<id>/interject   {"text", "to": [roles]?}: the user speaks mid-run (urgent, Cat Café steer)
@@ -30,16 +38,19 @@ import re
 import threading
 import time
 from typing import Any, Callable
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from . import llm
 from .cases import load_case_list
+from .compare import APPROACHES
 from .config import Config
+from .evalboard import BOARD_APPROACHES, DEFAULT_BASELINE, MODE_NAMES, EFFORT_CHOICES, Batches, apply_settings, \
+    gateway_models, gateway_ping, plain_settings
 from .data import BenchmarkCase, PlannerInput, load_case
 from .feedback import visible_passed
 from .live import observe
 from .official import validate_plan
-from .timeline import Timeline, list_runs, replay
+from .timeline import STALE_SECONDS, Timeline, list_runs, replay
 
 CITIES = ("上海", "北京", "深圳", "广州", "重庆", "苏州", "成都", "杭州", "武汉", "南京")
 RUN_ID = re.compile(r"^[A-Za-z0-9_.-]+$")
@@ -61,10 +72,10 @@ def validate_free(**kwargs: Any) -> dict[str, Any]:
 def default_runner(config: Config, case: BenchmarkCase, *, mode: str, max_repairs: int, cancel: threading.Event,
                    validate: Callable[..., dict[str, Any]]) -> dict[str, Any]:
     """The same workflows the CLI runs; only cancel and validate are passed in."""
-    if mode == "chat":  # stage 8: the peer group chat
+    if mode in ("chat", "chat_strict"):  # stage 8: the peer group chat; chat_strict = approach G
         from .chatroom import ChatSettings, chat_roles, run_chat
-        return run_chat(config, case, **chat_roles(config), settings=ChatSettings(max_submissions=max_repairs + 1),
-                        validate=validate, cancel=cancel)
+        settings = ChatSettings(max_submissions=max_repairs + 1, strict_roles=mode == "chat_strict")
+        return run_chat(config, case, **chat_roles(config), settings=settings, validate=validate, cancel=cancel)
     if mode in ("team", "collab"):
         from .agents import team_roles
         from .team import run_team
@@ -125,6 +136,7 @@ class App:
         self.cases_path = cases_path or config.project_root / "experiments/cases.json"
         self.live: dict[str, LiveRun] = {}
         self.lock = threading.Lock()
+        self.batches = Batches(config, self.cases_path)
 
     # -- requests -> cases -----------------------------------------------------
     def case_from(self, body: dict[str, Any]) -> tuple[BenchmarkCase, Callable[..., dict[str, Any]]]:
@@ -150,19 +162,20 @@ class App:
 
     def start(self, body: dict[str, Any], *, wait_seconds: float = 30) -> str:
         mode = body.get("mode") or "team"
-        if mode not in ("team", "collab", "chat", "single"):
-            raise ValueError("mode 只能是 team、collab、chat 或 single")
+        if mode not in ("team", "collab", "chat", "chat_strict", "single"):
+            raise ValueError("mode 只能是 team、collab、chat、chat_strict 或 single")
         max_repairs = int(body.get("max_repairs", 1))
         if not 0 <= max_repairs <= 3:
             raise ValueError("修复次数需在 0–3 之间")
         case, validate = self.case_from(body)
+        config = apply_settings(self.config, body.get("settings"))
         live = LiveRun()
 
         def target() -> None:
             outcome, error = None, None
             with observe(live.observe):
                 try:
-                    outcome = self.runner(self.config, case, mode=mode, max_repairs=max_repairs,
+                    outcome = self.runner(config, case, mode=mode, max_repairs=max_repairs,
                                           cancel=live.cancel, validate=validate)
                 except Exception as exc:  # noqa: BLE001 - shown in the chat instead of killing the thread
                     error = f"{type(exc).__name__}: {exc}"
@@ -181,20 +194,30 @@ class App:
         return self.config.runs_dir / run_id
 
     def meta(self) -> dict[str, Any]:
-        samples = []
-        try:
-            for item in load_case_list(self.cases_path, "development"):
-                entry = {"split": item["split"], "uid": item["uid"], "purpose": item.get("purpose", "")}
+        samples, seen = [], set()
+        for case_set in ("development", "frozen_evaluation"):
+            try:
+                items = load_case_list(self.cases_path, case_set)
+            except (OSError, ValueError, KeyError):
+                continue
+            for item in items:
+                if item["uid"] in seen:
+                    continue
+                seen.add(item["uid"])
+                entry = {"split": item["split"], "uid": item["uid"], "purpose": item.get("purpose", ""), "set": case_set}
                 try:
                     request = load_case(self.config.data_root, item["split"], item["uid"]).planner
                     entry.update(request.to_dict())
                 except (OSError, ValueError, KeyError):
                     pass
                 samples.append(entry)
-        except (OSError, ValueError):
-            pass
+        baseline = DEFAULT_BASELINE if (self.config.runs_dir / DEFAULT_BASELINE).is_dir() else None
         return {"models": self.config.models, "cities": list(CITIES), "samples": samples,
-                "gateway": llm.resolve_base_url(), "runs_dir": str(self.config.runs_dir)}
+                "gateway": llm.resolve_base_url(), "runs_dir": str(self.config.runs_dir),
+                "settings": plain_settings(self.config), "efforts": list(EFFORT_CHOICES),
+                "approaches": {label: MODE_NAMES[label] for label in BOARD_APPROACHES},
+                "approach_notes": {label: APPROACHES[label]["name"] for label in APPROACHES},
+                "case_sets": self.batches.case_sets(), "baseline": baseline}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -236,6 +259,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, page, "text/html; charset=utf-8")
             if path == "/api/meta":
                 return self._json(self.app.meta())
+            if path == "/api/gateway/models":
+                url = (parse_qs(urlparse(self.path).query).get("url") or [llm.resolve_base_url()])[0]
+                try:
+                    return self._json({"models": gateway_models(url)})
+                except (OSError, ValueError) as exc:
+                    return self._error(502, f"连不上网关：{getattr(exc, 'reason', exc)}")
+            if path == "/api/batches":
+                return self._json(self.app.batches.list())
+            match = re.fullmatch(r"/api/batches/([^/]+)", path)
+            if match:
+                return self._json(self.app.batches.state(match.group(1), detail=True))
             if path == "/api/runs":
                 rows = list_runs(self.app.config.runs_dir)
                 with self.app.lock:
@@ -270,6 +304,23 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/runs":
                 run_id = self.app.start(self._body())
                 return self._json({"run_id": run_id}, 201)
+            if path == "/api/gateway/ping":
+                body = self._body()
+                model = str(body.get("model") or "")
+                if not model:
+                    return self._error(400, "先填模型名")
+                effort = body.get("effort") or "default"
+                if effort not in EFFORT_CHOICES:
+                    return self._error(400, "思考强度不合法")
+                return self._json(gateway_ping(str(body.get("url") or llm.resolve_base_url()), model, effort))
+            if path == "/api/batches":
+                return self._json({"name": self.app.batches.start(self._body())}, 201)
+            match = re.fullmatch(r"/api/batches/([^/]+)/stop", path)
+            if match:
+                self.app.batches.folder(match.group(1))
+                if not self.app.batches.stop(match.group(1)):
+                    return self._error(409, "这组评测不在运行")
+                return self._json({"stopping": True})
             match = re.fullmatch(r"/api/runs/([^/]+)/(interject|stop-role)", path)
             if match:
                 live = self._live_room(match.group(1))
@@ -292,6 +343,8 @@ class Handler(BaseHTTPRequestHandler):
                 live.cancel.set()
                 return self._json({"cancelling": True})
             self._error(404, "not found")
+        except FileNotFoundError:
+            self._error(404, "没有这组评测")
         except (ValueError, KeyError) as exc:
             self._error(400, str(exc))
         except RuntimeError as exc:
@@ -343,6 +396,9 @@ class Handler(BaseHTTPRequestHandler):
                     manifest = json.loads((path / "manifest.json").read_text(encoding="utf-8"))
                     if manifest.get("status") != "running":
                         break
+                    events = path / "events.jsonl"
+                    if events.exists() and time.time() - events.stat().st_mtime > STALE_SECONDS:
+                        break  # its process is gone; nothing more will be written
                     if time.monotonic() - last_ping > KEEPALIVE_SECONDS:
                         ping()
                         last_ping = time.monotonic()
@@ -376,5 +432,7 @@ def serve(config: Config, host: str = "127.0.0.1", port: int = 8765, open_browse
         with app.lock:
             for live in app.live.values():
                 live.cancel.set()
+        for job in list(app.batches.jobs.values()):
+            job.stop.set()
         server.server_close()
     return 0

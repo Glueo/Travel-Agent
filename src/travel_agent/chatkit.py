@@ -49,6 +49,22 @@ ROSTER: dict[str, dict[str, Any]] = {
                "ask_me": "交通怎么走、时间排不排得开"},
 }
 
+# Approach G (strict roles): narrower duties; what a role cannot do it must ask the owner for
+STRICT_ROSTER: dict[str, dict[str, Any]] = {
+    "steward": {"duty": "写需求卡（write_card），用 set_budget 把预算拆成五类，用 choose_hotel 从候选里按预算选住宿，"
+                        "用 cost_breakdown 算每版花费、哪类超支；审行程有没有违背用户原话",
+                "cannot": ["查询库存", "排行程或提交方案（只有司机能 propose_plan）"],
+                "ask_me": "用户某句话是什么意思、预算怎么分、住哪家、这一版超没超支"},
+    "guide": {"duty": "查景点、餐厅、住宿（含营业时间、坐标、价格），用 share_candidates 加进候选清单，"
+                      "用 share_day_outline 排好每天的游览骨架（顺序和大致时段）",
+              "cannot": ["查交通", "排具体路线或提交方案", "算总花费（问管家）"],
+              "ask_me": "某地点几点开门、在哪、多少钱，每天怎么安排顺序"},
+    "driver": {"duty": "查城际交通，按导游的骨架和管家选的住宿写出行程（只写顺序和时间），用 fill_routes 让程序补全部路线和费用，"
+                       "check_plan 后用 propose_plan 提交",
+               "cannot": ["查营业时间、坐标、价格（问导游）", "判断钱够不够（问管家）", "使用候选清单以外的地点"],
+               "ask_me": "交通怎么走、几点到几点走、时间排不排得开"},
+}
+
 
 def render_roster(models: dict[str, str | None], names: dict[str, str], roster: dict[str, dict] = ROSTER) -> list[str]:
     lines = ["群成员（职责与限制）："]
@@ -108,15 +124,53 @@ class RoleSession:
     turns: int = 0
 
 
+FOLD_ARGUMENT_CHARS = 1200  # a finished tool call whose arguments are longer is kept as a one-line stub
+
+
+def fold_arguments(message: dict[str, Any]) -> dict[str, Any]:
+    """A finished turn's big tool-call arguments (whole plans sent to check_plan / propose_plan, candidate
+    lists) are resent with every later call; keep a stub that says what it was and where the full text is."""
+    calls = message.get("tool_calls") if message.get("role") == "assistant" else None
+    if not calls:
+        return message
+    changed, folded = False, []
+    for call in calls:
+        function = call.get("function") or {}
+        arguments = function.get("arguments")
+        if isinstance(arguments, str) and len(arguments) > FOLD_ARGUMENT_CHARS and '"folded": true' not in arguments:
+            try:
+                data = json.loads(arguments)
+            except ValueError:
+                data = {}
+            plan = data.get("plan") if isinstance(data, dict) else None
+            days = len(plan.get("itinerary") or []) if isinstance(plan, dict) else None
+            stub = {"folded": True, "chars": len(arguments),
+                    "note": (f"已折叠：{function.get('name')} 的完整参数（{days} 天行程）" if days is not None
+                             else f"已折叠：{function.get('name')} 的完整参数") +
+                            "；原文在群里的提案 / 运行记录里，需要时用 read_messages 查"}
+            if isinstance(data, dict) and isinstance(data.get("summary"), str):
+                stub["summary"] = data["summary"][:200]
+            call = {**call, "function": {**function, "arguments": json.dumps(stub, ensure_ascii=False)}}
+            changed = True
+        folded.append(call)
+    return {**message, "tool_calls": folded} if changed else message
+
+
 class SessionBook:
     """mode 'continue' (Cat Café default) or 'fresh' (every turn cold, the stage-8 behaviour)."""
 
     def __init__(self, mode: str = "continue", *, max_chars: int = 60000, warn_ratio: float = 0.85,
-                 keep_recent_tools: int = 4):
-        if mode not in ("continue", "fresh"):
+                 keep_recent_tools: int = 4, role_modes: dict[str, str] | None = None,
+                 role_chars: dict[str, int] | None = None):
+        """role_modes / role_chars: per-role strategy and seal size (Cat Café F33: each breed its own recipe,
+        e.g. a reviewer that only judges the current state needs no memory, a planner needs continuity)."""
+        modes = {role: (role_modes or {}).get(role, mode) for role in ROLES}
+        if any(value not in ("continue", "fresh") for value in modes.values()):
             raise ValueError("session mode must be continue or fresh")
         self.mode = mode
+        self.modes = modes
         self.max_chars = max_chars
+        self.role_chars = {role: (role_chars or {}).get(role, max_chars) for role in ROLES}
         self.warn_ratio = warn_ratio
         self.keep_recent_tools = keep_recent_tools
         self._lock = threading.Lock()
@@ -133,19 +187,20 @@ class SessionBook:
             session = self.sessions[role]
             if session.status == "sealed":
                 session.status = _move(SESSION_TRANSITIONS, "sealed", "cold")
-            if self.mode == "fresh" or session.status != "hot":
+            if self.modes[role] == "fresh" or session.status != "hot":
                 return [], True
             return list(session.history), False
 
     def near_limit(self, role: str) -> bool:
         with self._lock:
             session = self.sessions[role]
-            return self.mode == "continue" and _size(session.history) >= self.max_chars * self.warn_ratio
+            return (self.modes[role] == "continue"
+                    and _size(session.history) >= self.role_chars[role] * self.warn_ratio)
 
     def absorb(self, role: str, messages: list[dict[str, Any]], carried: int) -> dict[str, Any] | None:
         """A turn completed. `messages` is the loop transcript ([system, *carried, user, ...]).
         Returns a seal record when the session was sealed."""
-        if self.mode == "fresh":
+        if self.modes[role] == "fresh":
             with self._lock:
                 self.sessions[role].turns += 1
             return None
@@ -157,7 +212,7 @@ class SessionBook:
             session.turns += 1
             if not new:
                 return None
-            if _size(history) > self.max_chars:
+            if _size(history) > self.role_chars[role]:
                 size = _size(history)
                 session.status = _move(SESSION_TRANSITIONS, session.status, "sealed")
                 session.sealed_sizes.append(size)
@@ -172,7 +227,8 @@ class SessionBook:
     def _fold(self, history: list[dict[str, Any]]) -> list[dict[str, Any]]:
         tool_positions = [index for index, message in enumerate(history) if message.get("role") == "tool"]
         old = tool_positions[:-self.keep_recent_tools] if self.keep_recent_tools else tool_positions
-        result = list(history)
+        result = [fold_arguments(message) for message in history]
+        self.folded += sum(1 for a, b in zip(history, result) if a is not b)
         for index in old:
             content = result[index].get("content")
             if isinstance(content, str) and '"folded": true' not in content:
@@ -187,7 +243,7 @@ class SessionBook:
 
     def stats(self) -> dict[str, Any]:
         with self._lock:
-            return {"mode": self.mode, "seals": self.seals, "folded_tool_results": self.folded,
+            return {"mode": self.mode, "modes": dict(self.modes), "seal_chars": dict(self.role_chars), "seals": self.seals, "folded_tool_results": self.folded,
                     "generations": {role: s.generation for role, s in self.sessions.items()},
                     "history_chars": {role: _size(s.history) for role, s in self.sessions.items()},
                     "handoff_notes": sum(s.note is not None for s in self.sessions.values())}

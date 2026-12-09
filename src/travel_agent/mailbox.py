@@ -132,7 +132,7 @@ class Mailbox:
                                 solo, substantive, urgent)
         self._emit("enqueued" if result.added else "refused",
                    {"to": to, "from": sender, "kind": kind, "reason": reason[:200], "trigger": trigger,
-                    "request_id": request_id, **result.to_dict()})
+                    "request_id": request_id, "urgent": urgent, **result.to_dict()})
         return result
 
     def _refuse(self, reason: str) -> PushResult:

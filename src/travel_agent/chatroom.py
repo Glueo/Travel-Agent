@@ -31,6 +31,7 @@ from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 import contextvars
 from dataclasses import dataclass
 import json
+import math
 from pathlib import Path
 import threading
 import time
@@ -40,7 +41,9 @@ from typing import Any, Callable
 from .agents import NoTools, enforce_basics, ground_candidates, chat_for
 from .artifacts import RunArtifacts
 from .callbacks import AskBook, CallbackHub, CallbackServer, ChatDesk, Invocation
-from .chatkit import (HANDOFF_PARTS, HoldBook, ROSTER, SessionBook, false_finish, render_note, render_roster,
+from .callbacks import BUDGET_CATEGORIES, boundary_hint
+from . import division
+from .chatkit import (HANDOFF_PARTS, HoldBook, ROSTER, STRICT_ROSTER, SessionBook, false_finish, render_note, render_roster,
                       text_tool_calls)
 from .live import emit
 from . import lessons as lesson_store
@@ -89,7 +92,7 @@ class ChatSettings:
     session_chars: int = 60000       # seal a role's session past this size (then a cold turn + handoff note)
     opening: str = "ideate"          # A7 ideate: all three start at once; execute: the steward starts alone
     inject: bool = True              # B6 show important news to a role in the middle of its turn
-    max_holds: int = 3               # A1 hold_ball per role per run
+    max_holds: int = 2               # A1 hold_ball per role per run (3 invited idle waiting turns)
     hold_wait: float = 180.0         # A1 longest a hold may wait before it wakes the role anyway
     strict_objections: bool = False  # D2 an objection must cite the user's words / the card
     gate: bool = False               # D3 pre-judge gate: the agreed plan must have passed check_plan
@@ -103,6 +106,23 @@ class ChatSettings:
     telemetry: bool = True           # G1 spans to chat/trace.jsonl
     otel: bool = False               # G1 also send spans to the opentelemetry API (if installed)
     callback_port: int | None = None  # E1 serve the chat tools over HTTP (0 = any free port)
+    session_roles: dict | None = None      # F33 per-role session strategy, e.g. {"steward": "fresh"}
+    session_chars_roles: dict | None = None  # F33 per-role seal size (chars of carried history)
+    thread_chars: int = 9000         # ContextAssembler-style budget for the thread a turn is shown
+    strict_roles: bool = False       # approach G: narrow tools per role; crossing a line is refused with
+                                     # "ask @X instead"; only the driver proposes; the steward owns the budget
+
+    def role_sessions(self) -> dict[str, str]:
+        """Approach G's recipe unless set: the steward judges the current state and needs no memory (fresh,
+        like Cat Café's Maine Coon run as one-shot `codex exec`); guide and driver keep their sessions."""
+        if self.session_roles is not None:
+            return dict(self.session_roles)
+        return {"steward": "fresh"} if self.strict_roles and self.session == "continue" else {}
+
+    def role_session_chars(self) -> dict[str, int]:
+        if self.session_chars_roles is not None:
+            return dict(self.session_chars_roles)
+        return {"guide": 30000, "driver": 40000} if self.strict_roles else {}
 
     def __post_init__(self) -> None:
         if not 1 <= self.workers <= 3:
@@ -128,16 +148,44 @@ def plan_key(plan: dict[str, Any]) -> str:
 
 
 def _brief(text: str | None, limit: int = MESSAGE_CHARS) -> str:
+    """Cat Café ContextAssembler truncateHeadTail: keep 40% head and 60% tail (requests and conclusions
+    usually sit at the end of a message)."""
     text = (text or "").strip()
-    return text if len(text) <= limit else text[:limit] + "…"
+    if len(text) <= limit:
+        return text
+    head = int(limit * 0.4)
+    tail = limit - head
+    return f"{text[:head]}…（中间省略 {len(text) - limit} 字，用 read_messages 看全文）…{text[-tail:]}"
 
 
-def _candidate_lines(candidates: dict[str, Any]) -> list[str]:
+def _budget_thread(items: list[dict[str, Any]], budget: int) -> tuple[list[dict[str, Any]], int]:
+    """Cat Café ContextAssembler: fill a character budget from the newest message backward."""
+    kept, used = [], 0
+    for item in reversed(items):
+        size = len(item["text"]) + 12
+        if kept and used + size > budget:
+            break
+        kept.append(item)
+        used += size
+    kept.reverse()
+    return kept, len(items) - len(kept)
+
+
+PRICE_KEYS = ("price", "numbed")
+
+
+def _candidate_lines(candidates: dict[str, Any], compact: bool = False) -> list[str]:
+    """compact: names and prices only (the steward judges money, not opening hours or coordinates)."""
     lines = ["全组候选清单（司机只能从这里选景点、餐厅、住宿）："]
     for group, title in (("attractions", "景点"), ("restaurants", "餐厅"), ("hotels", "住宿")):
         items = candidates.get(group, [])
-        lines.append(f"- {title} {len(items)} 个：" + ("；".join(
-            f"{item['name']} {_json(item.get('info', {}))}" for item in items) if items else "（无）"))
+
+        def show(item: dict[str, Any]) -> str:
+            info = item.get("info", {}) or {}
+            if compact:
+                info = {key: info[key] for key in PRICE_KEYS if key in info}
+            return f"{item['name']} {_json(info)}" if info else item["name"]
+        lines.append(f"- {title} {len(items)} 个：" + ("；".join(show(item) for item in items) if items else "（无）"))
     return lines
 
 
@@ -176,7 +224,7 @@ def render_chat_task(task: AgentTask) -> str:
     lines += ["需求卡：" + (_json(m["card"]) if m.get("card") else "（管家还没写）"), ""]
     candidates = m.get("candidates") or {}
     if any(candidates.get(group) for group in GROUPS):
-        lines += _candidate_lines(candidates)
+        lines += _candidate_lines(candidates, compact=role == "steward" and bool(m.get("progress")))
     else:
         lines.append("全组候选清单：（还是空的）")
     lines.append("")
@@ -193,7 +241,8 @@ def render_chat_task(task: AgentTask) -> str:
 
 
 def _turn_tail(m: dict[str, Any]) -> list[str]:
-    lines = ["", "给你的新消息："]
+    lines = ["", *m["progress"]] if m.get("progress") else []
+    lines += ["", "给你的新消息："]
     lines += [f"- {item}" for item in m.get("inbox", [])] or ["- （无）"]
     if m.get("cues"):
         lines += ["", "可能相关的经验提示（只是提醒；要看全文用 read_lesson）："]
@@ -214,7 +263,8 @@ def render_hot_task(task: AgentTask) -> str:
              "更早的内容在你自己的对话记录里，需要原文用 read_messages / search_thread。", ""]
     lines.append("需求卡更新了：" + _json(m["card"]) if m.get("card") else "需求卡：没有变化")
     candidates = m.get("candidates")
-    lines += _candidate_lines(candidates) if candidates is not None else ["候选清单：没有变化"]
+    lines += (_candidate_lines(candidates, compact=task.role == "steward" and bool(m.get("progress")))
+              if candidates is not None else ["候选清单：没有变化"])
     plan = m.get("latest_plan")
     if plan and plan.get("plan") is not None:
         lines += [f"新的一版行程：第 {plan['version']} 版（{ROLE_NAMES.get(plan['author'], plan['author'])}提交）；"
@@ -253,7 +303,7 @@ def chat_prompt(role: str) -> str:
     return prompt
 
 
-CHAT_LIMITS = {"steward": LoopLimits(max_model_calls=6, max_tool_calls=12),
+CHAT_LIMITS = {"steward": LoopLimits(max_model_calls=10, max_tool_calls=20),  # card + budget + cost checks
                "guide": LoopLimits(max_model_calls=10, max_tool_calls=40),
                "driver": LoopLimits(max_model_calls=14, max_tool_calls=50)}
 
@@ -271,6 +321,108 @@ def chat_roles(config: Any, *, stream: bool = False, fallback: bool = False) -> 
                                                fallbacks=config.fallbacks_for(role) if fallback else None),
                                  stream=stream)
             for role in ROLES}
+
+
+# Approach G: what each role starts on at the same moment (three things in parallel, nobody waits)
+STRICT_OPENING = {
+    "steward": "用户提出了新需求。请马上写需求卡（write_card），再用 set_budget 把预算拆成五类贴到群里；"
+               "导游贴出酒店候选后，用 choose_hotel 按住宿预算选定住宿（候选还没有就用 hold_ball 等 candidates）。",
+    "guide": "用户提出了新需求。请马上按用户原话查景点、餐厅、住宿，用 share_candidates 加进候选清单；"
+             "然后用 share_day_outline 按营业时间排好每天的骨架（景点、三餐、住宿的顺序和大致时段），"
+             "第一天从司机定的到达时间之后开始、最后一天在返程前结束。价格对照管家的预算分配。",
+    "driver": "用户提出了新需求。请马上查去程和返程的城际交通，定下到达和离开的时间并在群里说一声。"
+              "导游正在同时查候选、排每日骨架，不用催，用 hold_ball 等 candidates；骨架和住宿到了以后，"
+              "按骨架写活动（type、position、start_time、end_time、price；火车写 TrainID/start/end），"
+              "用 fill_routes 让程序补路线和费用，再 check_plan、propose_plan（都可以省略 plan，直接用草稿）。",
+}
+
+
+class HiddenTools:
+    """An inventory with some tools taken off the model's list (they stay usable by the program).
+
+    Approach G: in a real run the driver still called goto 17 times by hand and then fill_routes,
+    paying for every route twice. Hiding goto leaves fill_routes as the one way to get routes."""
+
+    def __init__(self, base: Any, hidden: set[str]):
+        self.base, self.hidden = base, frozenset(hidden)
+        self.role = getattr(base, "role", None)
+
+    def catalog(self) -> dict[str, Any]:
+        result = self.base.catalog()
+        if result.get("status") == "ok":
+            result = {**result, "tools": [tool for tool in result["tools"] if tool.get("name") not in self.hidden]}
+        return result
+
+    def call(self, name: str, arguments: dict, **paging: Any) -> dict[str, Any]:
+        if name in self.hidden:
+            return {"status": "invalid_input", "error": f"{name} 不直接开放：写好顺序和时间后调用 fill_routes，程序会统一补路线"}
+        return self.base.call(name, arguments, **paging)
+
+
+def cost_by_category(plan: dict[str, Any]) -> dict[str, float]:
+    """Approach G: a plan's cost in the steward's five budget categories (same sums as the budget check)."""
+    spent = {key: 0.0 for key in BUDGET_CATEGORIES}
+    kind = {"train": "intercity", "airplane": "intercity", "accommodation": "hotel", "breakfast": "food",
+            "lunch": "food", "dinner": "food", "attraction": "attractions"}
+
+    def number(value: Any) -> float:
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return 0.0
+
+    for day in plan.get("itinerary") or []:
+        for activity in (day.get("activities") or []) if isinstance(day, dict) else []:
+            if not isinstance(activity, dict):
+                continue
+            spent[kind.get(activity.get("type"), "attractions")] += number(activity.get("cost"))
+            for segment in activity.get("transports") or []:
+                if isinstance(segment, dict):
+                    spent["local"] += number(segment.get("cost"))
+    return {key: round(value, 2) for key, value in spent.items()}
+
+
+CARD_ENUMS = {("hard", "intercity_transport"): ("train", "airplane"),
+              ("hard", "innercity_transport"): ("walk", "metro", "taxi"),
+              ("preferences", "pace"): ("relaxed", "normal", "intense")}
+CARD_LISTS = {"hard": ("must_visit", "attraction_types", "must_eat", "cuisines", "hotel_features", "other"),
+              "preferences": ("notes",)}
+
+
+def tidy_card(card: Any) -> tuple[Any, list[str]]:
+    """Fix the slips models make in a card (a budget written as "1500元", a word where null belongs, a string
+    where a list belongs) instead of bouncing the whole card back one field at a time."""
+    if not isinstance(card, dict):
+        return card, []
+    card = json.loads(json.dumps(card, ensure_ascii=False))
+    fixed: list[str] = []
+    hard = card.get("hard") if isinstance(card.get("hard"), dict) else None
+    if hard is not None and isinstance(hard.get("budget"), str):
+        digits = "".join(ch for ch in hard["budget"] if ch.isdigit() or ch == ".")
+        try:
+            hard["budget"] = float(digits) if digits else None
+        except ValueError:
+            hard["budget"] = None
+        fixed.append(f"hard.budget 改成数字 {hard['budget']}")
+    for (part, key), allowed in CARD_ENUMS.items():
+        section = card.get(part)
+        if isinstance(section, dict) and section.get(key) is not None and section.get(key) not in allowed:
+            fixed.append(f"{part}.{key} 的「{section[key]}」不是 {'/'.join(allowed)}，改成 null")
+            section[key] = None
+    for part, keys in CARD_LISTS.items():
+        section = card.get(part)
+        if not isinstance(section, dict):
+            continue
+        for key in keys:
+            value = section.get(key)
+            if isinstance(value, str):
+                section[key] = [value] if value.strip() else []
+                fixed.append(f"{part}.{key} 改成列表")
+            elif isinstance(value, list):
+                section[key] = [str(item) for item in value if str(item).strip()]
+            elif value is not None and not isinstance(value, list):
+                section[key] = []
+    return card, fixed
 
 
 # -- the room ----------------------------------------------------------------------
@@ -298,12 +450,13 @@ class Room:
         self.self_checks = 0
         self.held_calls = 0
         self.warnings: dict[str, str] = {}
-        self.mailbox = Mailbox(settings.limits, on_event=lambda kind, data: run.event(f"mailbox_{kind}", data))
+        self.mailbox = Mailbox(settings.limits, on_event=self._mailbox_event)
         self.asks = AskBook(timeout=settings.ask_timeout, max_per_role=settings.max_asks_per_role)
         # -- stage 9 --
         self.models = models or {}
         self.roster = roster
-        self.sessions = SessionBook(settings.session, max_chars=settings.session_chars)
+        self.sessions = SessionBook(settings.session, max_chars=settings.session_chars,
+                                    role_modes=settings.role_sessions(), role_chars=settings.role_session_chars())
         self.holds = HoldBook(max_per_role=settings.max_holds, max_wait=settings.hold_wait)
         self.private_asks: set[str] = set()
         self.check_results: dict[str, bool] = {}     # plan fingerprint -> passed (D3 gate)
@@ -313,13 +466,104 @@ class Room:
         self.gate_passed: set[int] = set()
         self.counters = {"hints": 0, "false_finish": 0, "text_tool_calls": 0, "gate_blocks": 0,
                          "review_blocks": 0, "watchdog_stops": 0, "interjections": 0, "injected": 0,
-                         "role_stops": 0, "reads": 0, "searches": 0}
+                         "role_stops": 0, "reads": 0, "searches": 0, "boundary_refusals": 0, "budget_calls": 0}
+        self.budget_split: dict[str, float] | None = None
+        self.outline: list[dict[str, Any]] | None = None     # guide's day outline (share_day_outline)
+        self.hotel: dict[str, Any] | None = None             # steward's hotel choice (choose_hotel)
+        self.drafts: dict[str, dict[str, Any]] = {}          # role -> plan filled by fill_routes
+        self.route_tools: Any = None                         # the driver's inventory, for fill_routes' goto
+        self.dispatch_log: list[dict[str, Any]] = []         # recent mailbox events for the scheduling panel
+        self.queue_ledger: dict[str, dict[str, Any]] = {}    # every work item's life: queued → processing → handled
+        self.refused_count = 0
         self.evidence: EvidenceStore | None = None
         self.notebook: Notebook | None = None
         self.cues: Cues | None = None
         options = {name for name, on in (("review", settings.review), ("evidence", settings.evidence),
-                                         ("notebook", settings.notebook), ("cues", bool(settings.lessons))) if on}
+                                         ("notebook", settings.notebook), ("cues", bool(settings.lessons)),
+                                         ("strict", settings.strict_roles)) if on}
         self.hub = CallbackHub(self, options=options)
+
+    def _mailbox_event(self, kind: str, data: dict[str, Any]) -> None:
+        """Every mailbox event goes to events.jsonl and, briefly, to the live scheduling panel."""
+        self.run.event(f"mailbox_{kind}", data)
+        log = getattr(self, "dispatch_log", None)
+        if log is None:
+            return
+        refused = kind == "refused"
+        entry = {"time": time.time(), "kind": kind, "to": data.get("to") or data.get("role"),
+                 "from": data.get("from"), "what": data.get("kind"),
+                 "reason": "" if refused else str(data.get("reason") or "")[:60],
+                 "why": data.get("reason") if refused else ("合并进已有任务" if data.get("merged") else None),
+                 "envelopes": data.get("envelopes"), "turn": data.get("turn")}
+        with self.lock:
+            log.append(entry)
+            del log[:-40]
+            self._ledger(kind, data, entry["time"])
+
+    def _ledger(self, kind: str, data: dict[str, Any], now: float) -> None:
+        """Cat Café QueuePanel in miniature: one row per work item, with its status as it moves through the
+        background queue (queued → processing → handled / failed and requeued / refused / merged / dropped).
+        Called with the room lock held."""
+        ledger = self.queue_ledger
+        if kind == "enqueued" and data.get("envelope") is not None:
+            key = str(data["envelope"])
+            if data.get("merged") and key in ledger:
+                ledger[key]["merged"] += 1
+                ledger[key]["changed"] = now
+                return
+            ledger[key] = {"id": key, "to": data.get("to"), "from": data.get("from"), "kind": data.get("kind"),
+                           "reason": str(data.get("reason") or "")[:80], "status": "queued", "urgent": bool(data.get("urgent")),
+                           "merged": 0, "attempts": 0, "created": now, "changed": now, "turn": None, "why": None}
+        elif kind == "refused":
+            self.refused_count += 1
+            key = f"r{self.refused_count}"
+            ledger[key] = {"id": key, "to": data.get("to"), "from": data.get("from"), "kind": data.get("kind"),
+                           "reason": "", "status": "refused", "urgent": False, "merged": 0, "attempts": 0,
+                           "created": now, "changed": now, "turn": None, "why": data.get("reason")}
+        elif kind == "taken":
+            for item_id in data.get("envelopes") or []:
+                item = ledger.get(str(item_id))
+                if item:
+                    item.update(status="processing", turn=data.get("turn"), started=now, changed=now)
+        elif kind == "requeued":
+            for item_id in data.get("envelopes") or []:
+                item = ledger.get(str(item_id))
+                if item:
+                    item.update(status="queued", attempts=item["attempts"] + 1, changed=now, why="上一轮失败，放回队首")
+        elif kind == "dropped_on_close":
+            for envelope in data.get("envelopes") or []:
+                item = ledger.get(str(envelope.get("id")))
+                if item:
+                    item.update(status="dropped", changed=now, why="运行结束时还没处理")
+        finished = [key for key, item in ledger.items() if item["status"] not in ("queued", "processing")]
+        for key in finished[:-30]:  # keep every open item and the 30 most recent closed ones
+            ledger.pop(key, None)
+
+    def queue_view(self) -> dict[str, Any]:
+        now = time.time()
+        with self.lock:
+            items = [dict(item) for item in self.queue_ledger.values()]
+        order = {"processing": 0, "queued": 1}
+        items.sort(key=lambda item: (order.get(item["status"], 2),
+                                     -item["changed"] if item["status"] not in order else
+                                     (0 if item["urgent"] else 1, item["created"])))
+        for item in items:
+            item["age"] = round(now - item["created"], 1)
+            item["since"] = round(now - item["changed"], 1)
+        counts: dict[str, int] = {}
+        for item in self.queue_ledger.values():
+            counts[item["status"]] = counts.get(item["status"], 0) + 1
+        return {"items": items, "counts": counts}
+
+    def ledger_turn_done(self, role: str, batch: list[Any], status: str) -> None:
+        """A turn ended: the items it took are handled (or failed; a requeue right after reopens them)."""
+        now = time.time()
+        with self.lock:
+            for envelope in batch:
+                item = self.queue_ledger.get(str(envelope.id))
+                if item and item["status"] == "processing":
+                    item.update(status="handled" if status == "completed" else "failed", changed=now,
+                                why=None if status == "completed" else status)
 
     # -- the thread ----------------------------------------------------------------
     def post(self, author: str, kind: str, text: str, **data: Any) -> int:
@@ -372,6 +616,8 @@ class Room:
                 older = len(new) - len(shown)
             thread = [{"seq": item["seq"], "who": names.get(item["author"], item["author"]),
                        "text": _brief(item["text"])} for item in shown]
+            thread, trimmed = _budget_thread(thread, self.settings.thread_chars)
+            older += trimmed
             latest = self.plans[-1] if self.plans else None
             card = self.card.to_dict() if self.card else None
             card_key = _json(card) if card else None
@@ -406,6 +652,7 @@ class Room:
                 "latest_plan": plan_view,
                 "thread": thread, "older": older, "inbox": inbox,
                 "warning": self.warnings.pop(role, None),
+                "progress": self.progress_lines() if self.settings.strict_roles else None,
                 "turns_left": self.settings.limits.max_turns_per_role - self.mailbox.turns[role],
                 "asks_left": self.settings.max_asks_per_role - self.asks.used[role],
             }
@@ -515,7 +762,12 @@ class Room:
         invocation.worked = True
         self.run.write_json(f"proposals/v{version:03d}.json", {"author": invocation.role, "summary": summary,
                                                                "plan": plan})
-        seq = self.post(invocation.role, "plan", f"（提交第 {version} 版行程）{summary}", version=version)
+        spent = cost_by_category(plan)  # everyone sees the bill with the proposal, no extra tool call needed
+        budget = self.card_or_default().hard.budget
+        bill = (f"\n花费：" + "、".join(f"{label} {spent[key]:g}" for key, label in BUDGET_CATEGORIES.items())
+                + f"，合计 {sum(spent.values()):g} 元" + (f"（预算 {budget:g}）" if budget is not None else ""))
+        seq = self.post(invocation.role, "plan", f"（提交第 {version} 版行程）{summary}{bill}", version=version,
+                        spent=spent)
         for role in ROLES:
             if role != invocation.role:
                 self.mailbox.enqueue(role, "system", "vote",
@@ -605,8 +857,10 @@ class Room:
                                           if values}, "dropped": dropped, "note": f"现有 {sizes}"}
 
     def tool_card(self, invocation: Invocation, card: dict[str, Any]) -> dict[str, Any]:
+        card, fixed = tidy_card(card)
         try:
             checked, corrected = enforce_basics(RequirementCard.from_dict(card), self.request)
+            corrected = [*fixed, *corrected] if isinstance(corrected, list) else corrected or fixed
         except ValueError as exc:
             return {"status": "invalid_input", "error": f"需求卡格式不对：{exc}"}
         with self.lock:
@@ -615,6 +869,160 @@ class Room:
         self.run.write_json(f"cards/{invocation.id}.json", {"card": checked.to_dict(), "corrected": corrected})
         self.post(invocation.role, "card", "（更新了需求卡）" + _json(checked.to_dict()["hard"]))
         return {"status": "ok", "corrected": corrected}
+
+    # -- strict roles (approach G) ------------------------------------------------------------
+    def boundary_refused(self, invocation: Invocation, name: str) -> dict[str, Any]:
+        """A role reached for another role's tool: refuse, say whom to ask, and show it in the group."""
+        hint = boundary_hint(invocation.role, name)
+        with self.lock:
+            self.counters["boundary_refusals"] += 1
+        self.post("system", "refused", f"（职责边界）{hint}", role=invocation.role, tool=name)
+        self.run.event("boundary_refused", {"role": invocation.role, "tool": name, "invocation": invocation.id})
+        return {"status": "forbidden", "error": hint}
+
+    def tool_outline(self, invocation: Invocation, arguments: dict[str, Any]) -> dict[str, Any]:
+        with self.lock:
+            candidates = {group: list(self.candidates[group]) for group in GROUPS}
+        days, dropped = division.check_outline(arguments.get("days"), candidates)
+        if not any(day["items"] for day in days):
+            return {"status": "invalid_input", "error": "骨架里没有一项在候选清单里；先 share_candidates，再用清单里的名字",
+                    "dropped": dropped}
+        with self.lock:
+            self.outline = days
+        invocation.worked = True
+        note = str(arguments.get("note") or "").strip()
+        self.post(invocation.role, "outline", "（每日骨架）" + (note + "\n" if note else "\n")
+                  + "\n".join(division.render_outline(days)) + (f"\n（去掉了：{'；'.join(dropped)}）" if dropped else ""))
+        self.run.write_json(f"outlines/{invocation.id}.json", {"days": days, "dropped": dropped})
+        return {"status": "ok", "days": len(days), "dropped": dropped}
+
+    def tool_hotel(self, invocation: Invocation, arguments: dict[str, Any]) -> dict[str, Any]:
+        name = str(arguments.get("name") or "").strip()
+        with self.lock:
+            hotels = {item["name"]: item.get("info") or {} for item in self.candidates["hotels"]}
+        if name not in hotels:
+            return {"status": "invalid_input",
+                    "error": f"「{name}」不在候选清单的住宿里；可选：{'、'.join(hotels) or '（导游还没加酒店）'}"}
+        info = hotels[name]
+        people, nights = self.request.people_number, max(self.request.days - 1, 0)
+        beds = division._number(info.get("numbed")) or 2
+        rooms = math.ceil(people / beds)
+        price = division._number(info.get("price"))
+        total = round(price * rooms * nights, 2) if price is not None else None
+        with self.lock:
+            self.hotel = {"name": name, "price": price, "room_type": int(beds), "rooms": rooms, "nights": nights}
+            self.counters["budget_calls"] += 1
+        invocation.worked = True
+        reason = str(arguments.get("reason") or "").strip()
+        self.post(invocation.role, "budget", f"（选定住宿）{name}：每间 {price if price is not None else '?'} 元，"
+                  f"{int(beds)} 人间 × {rooms} 间 × {nights} 晚" + (f"，合计 {total:g} 元" if total is not None else "")
+                  + (f"。{reason}" if reason else ""))
+        return {"status": "ok", **self.hotel, "total": total}
+
+    def tool_fill(self, invocation: Invocation, arguments: dict[str, Any]) -> dict[str, Any]:
+        plan = arguments.get("plan")
+        if isinstance(plan, str):
+            plan = json.loads(plan)
+        if not isinstance(plan, dict) or not isinstance(plan.get("itinerary"), list):
+            return {"status": "invalid_input", "error": "plan 必须是含 itinerary 列表的行程 JSON"}
+        plan = json.loads(json.dumps(plan, ensure_ascii=False))
+        request = self.request
+        plan.setdefault("people_number", request.people_number)
+        plan.setdefault("start_city", request.start_city)
+        plan.setdefault("target_city", request.target_city)
+        mode = arguments.get("transport_type") or self.card_or_default().hard.innercity_transport or "taxi"
+        tools = self.route_tools
+        if tools is None:
+            return {"status": "error", "error": "路线工具不可用"}
+        with self.lock:
+            candidates = {group: list(self.candidates[group]) for group in GROUPS}
+        filled, problems = division.fill_routes(plan, city=request.target_city, people=request.people_number,
+                                                mode=mode, goto=lambda args: tools.call("goto", args))
+        problems += division.fill_costs(plan, request.people_number, candidates)
+        with self.lock:
+            self.drafts[invocation.role] = plan
+        invocation.worked = True
+        spent = cost_by_category(plan)
+        self.run.write_json(f"drafts/{invocation.id}.json", {"plan": plan, "problems": problems})
+        return {"status": "ok", "routes_filled": filled, "spent": spent, "total": round(sum(spent.values()), 2),
+                "problems": problems,
+                "note": "草稿已存好；check_plan / propose_plan 省略 plan 就用这份。有 problems 就改时间后再 fill_routes。"}
+
+    def draft_for(self, invocation: Invocation) -> dict[str, Any] | None:
+        with self.lock:
+            draft = self.drafts.get(invocation.role)
+            return json.loads(json.dumps(draft, ensure_ascii=False)) if draft else None
+
+    def progress_lines(self) -> list[str]:
+        """Approach G: who has done their part (so a fresh turn does not redo it)."""
+        with self.lock:
+            lines = ["分工进度：",
+                     f"- 管家：需求卡{'已写' if self.card else '未写'}；预算分配{'已定' if self.budget_split else '未定'}；"
+                     f"住宿{'已选 ' + self.hotel['name'] if self.hotel else '未选'}",
+                     f"- 导游：候选 景点 {len(self.candidates['attractions'])} / 餐厅 {len(self.candidates['restaurants'])}"
+                     f" / 住宿 {len(self.candidates['hotels'])}；每日骨架{'已贴' if self.outline else '未贴'}",
+                     f"- 司机：{'有草稿' if self.drafts.get('driver') else '没有草稿'}；已提交 {len(self.plans)} 版"]
+            if self.outline:
+                lines += ["导游的每日骨架：", *division.render_outline(self.outline)]
+            if self.hotel:
+                lines.append(f"管家选定的住宿：{self.hotel['name']}（每间 {self.hotel['price'] if self.hotel['price'] is not None else '?'} 元，"
+                             f"{self.hotel['room_type']} 人间 × {self.hotel['rooms']} 间）")
+        lines.append("已经做过的事不要重做；要改就说明改什么、为什么。")
+        return lines
+
+    def tool_set_budget(self, invocation: Invocation, arguments: dict[str, Any]) -> dict[str, Any]:
+        split: dict[str, float] = {}
+        for key in BUDGET_CATEGORIES:
+            value = arguments.get(key)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+                return {"status": "invalid_input", "error": f"{key} 要填非负数字（元）"}
+            split[key] = float(value)
+        total = sum(split.values())
+        budget = self.card_or_default().hard.budget
+        with self.lock:
+            self.budget_split = split
+            self.counters["budget_calls"] += 1
+        invocation.worked = True
+        over = budget is not None and total > budget + 1e-6
+        lines = "、".join(f"{label} {split[key]:g}" for key, label in BUDGET_CATEGORIES.items())
+        note = str(arguments.get("note") or "").strip()
+        self.post(invocation.role, "budget", f"（预算分配）{lines}，合计 {total:g} 元"
+                  + (f"（用户预算 {budget:g}）" if budget is not None else "") + (f"。{note}" if note else ""),
+                  split=split)
+        self.run.write_json(f"budget/{invocation.id}.json", {"split": split, "total": total, "budget": budget})
+        result = {"status": "ok", "total": total, "budget": budget}
+        if over:
+            result["warning"] = f"五类合计 {total:g} 元超过用户预算 {budget:g} 元，请调低"
+        return result
+
+    def tool_cost(self, invocation: Invocation, arguments: dict[str, Any]) -> dict[str, Any]:
+        plan = arguments.get("plan")
+        version = None
+        if plan is None:
+            latest = self.latest()
+            if latest is None:
+                return {"status": "invalid_input", "error": "群里还没有提案；传入 plan 或等司机提交"}
+            plan, version = latest["plan"], latest["version"]
+        if not isinstance(plan, dict):
+            return {"status": "invalid_input", "error": "plan 必须是行程 JSON 对象"}
+        spent = cost_by_category(plan)
+        total = round(sum(spent.values()), 2)
+        budget = self.card_or_default().hard.budget
+        with self.lock:
+            split = dict(self.budget_split) if self.budget_split else None
+            self.counters["budget_calls"] += 1
+        over = [f"{BUDGET_CATEGORIES[key]} {spent[key]:g} > {split[key]:g}" for key in BUDGET_CATEGORIES
+                if split and spent[key] > split[key] + 1e-6]
+        if budget is not None and total > budget + 1e-6:
+            over.insert(0, f"总花费 {total:g} > 预算 {budget:g}")
+        invocation.worked = True
+        shown = "、".join(f"{label} {spent[key]:g}" for key, label in BUDGET_CATEGORIES.items())
+        self.post(invocation.role, "budget", f"（{'第 ' + str(version) + ' 版' if version else '方案'}花费）{shown}，"
+                  f"合计 {total:g} 元" + (f"；超支：{'；'.join(over)}" if over else "；没有超支"),
+                  version=version, spent=spent)
+        return {"status": "ok", "version": version, "spent": spent, "total": total, "budget": budget,
+                "split": split, "over": over,
+                "remaining": None if budget is None else round(budget - total, 2)}
 
     # -- stage 9: rules on objections (D2) -------------------------------------------------
     def objection_refusal(self, invocation: Invocation, decision: str, basis: str | None,
@@ -640,7 +1048,10 @@ class Room:
         handler = {"hold_ball": self.tool_hold, "handoff": self.tool_handoff, "write_handoff": self.tool_note,
                    "read_messages": self.tool_read, "search_thread": self.tool_search,
                    "review_verdict": self.tool_review, "search_evidence": self.tool_evidence,
-                   "write_note": self.tool_write_note, "read_lesson": self.tool_lesson}[name]
+                   "write_note": self.tool_write_note, "read_lesson": self.tool_lesson,
+                   "set_budget": self.tool_set_budget, "cost_breakdown": self.tool_cost,
+                   "share_day_outline": self.tool_outline, "choose_hotel": self.tool_hotel,
+                   "fill_routes": self.tool_fill}[name]
         try:
             return handler(invocation, arguments)
         except (TypeError, ValueError) as exc:
@@ -663,7 +1074,7 @@ class Room:
         invocation.routed = True
         what = {"seconds": f"{target} 秒后", "votes": f"第 {target} 版表态齐了", "plan": "有新提案",
                 "candidates": "候选清单更新"}[kind]
-        self.post(invocation.role, "hold", f"（持球）{hold.reason}；等{what}再继续：{hold.next_step}",
+        self.post(invocation.role, "hold", f"（等待{what}）{hold.reason}",
                   hold_id=hold.id)
         self.run.event("hold_placed", {**hold.to_dict(), "replaced": replaced.id if replaced else None})
         return {"status": "ok", "hold_id": hold.id, "wait_for": kind,
@@ -849,7 +1260,21 @@ class Room:
         latest = self.latest()
         with self.lock:
             votes = {role: (latest["votes"].get(role) or ("pending",))[0] for role in ROLES} if latest else {}
+        names = {"user": "用户", "system": "程序", "judge": "裁判", **ROLE_NAMES}
+        now = time.time()
+        with self.lock:
+            log = [dict(item, ago=round(now - item["time"], 1)) for item in self.dispatch_log[-15:]]
+            enqueued_at = {}
+            for item in self.dispatch_log:
+                if item["kind"] == "enqueued":
+                    enqueued_at.setdefault((item.get("to"), item.get("what"), item.get("reason")), item["time"])
         return {"queues": {role: [item.kind for item in self.mailbox.pending_for(role)] for role in ROLES},
+                "queue_items": {role: [{"id": item.id, "kind": item.kind, "from": names.get(item.sender, item.sender),
+                                        "reason": item.reason[:60], "merged": len(item.merged),
+                                        "waiting": round(now - enqueued_at.get((role, item.kind, item.reason[:60]), now), 1)}
+                                       for item in self.mailbox.pending_for(role)] for role in ROLES},
+                "dispatch_log": log,
+                "queue": self.queue_view(),
                 "speaking": sorted({live.role for live in self.hub.live()}),
                 "holds": [hold.to_dict() for hold in self.holds.live()],
                 "latest_version": latest["version"] if latest else None, "votes": votes,
@@ -898,7 +1323,8 @@ def run_chat(
     usage: dict[str, Any] = {key: (None if "tokens" in key else 0) for key in USAGE_KEYS}
     invocations: list[dict[str, Any]] = []
     versions: list[dict[str, Any]] = []
-    room = Room(config, case, run, settings, validate, models=models)
+    room = Room(config, case, run, settings, validate, models=models,
+                roster=STRICT_ROSTER if settings.strict_roles else ROSTER)
     emit("chat_room", run_id=run.path.name, room=room)  # F3: the page can talk to a live room
     slots = RoleSlots()
     tracer = Tracer(run.path / "chat" / "trace.jsonl" if settings.telemetry else None, otel=settings.otel)
@@ -950,17 +1376,20 @@ def run_chat(
         if error:
             summary["error"] = error
         run.write_json("chat/thread.json", room.messages)
+        run.write_json("chat/queue.json", room.queue_view())  # the scheduling queue as it ended
         run.finish(status, summary)
         return {"status": status, "plan_passed": plan_passed, "first_passed": summary["first_passed"],
                 "final_visible_passed": versions[-1]["visible_passed"] if versions else False,
                 **report_flags(state["report"]), "repairs_used": max(0, state["judged"] - 1),
                 "planner_status": "completed" if room.plans else "no_plan",
                 "model_calls": usage["model_calls"], "tool_calls": usage["tool_calls"],
-                "total_tokens": usage["total_tokens"], "elapsed_seconds": summary["elapsed_seconds"],
+                "total_tokens": usage["total_tokens"], "cached_tokens": usage.get("cached_tokens"),
+                "elapsed_seconds": summary["elapsed_seconds"],
                 "self_checks": room.self_checks, "asks": asks["asks"], "consensus": state["consensus"],
                 "proposals": len(room.plans), "turns": sum(mail["turns"].values()), "hops": mail["hops"],
                 "pingpong_blocks": mail["pingpong_blocks"], "max_roles_at_once": slots.max_parallel,
                 "requeued": mail["requeued"], "held_calls": room.held_calls,
+                "boundary_refusals": summary["boundary_refusals"], "budget_calls": summary["budget_calls"],
                 **{key: summary[key] for key in ("hints", "gate_blocks", "review_blocks", "watchdog_stops",
                                                   "interjections", "friction", "holds_used", "session_seals")},
                 "run_dir": str(run.path), **({"error": error} if error else {})}
@@ -1077,6 +1506,7 @@ def run_chat(
             result = AgentResult(role=role, base_version=0, proposal={"error": f"{type(exc).__name__}: {exc}"},
                                  status="failed")
         proposal = result.proposal
+        room.ledger_turn_done(role, batch, result.status)
         add_usage(usage, result.usage)
         invocations.append({"turn": holder["turn"], "role": role, "status": result.status,
                             "envelopes": [item.kind for item in batch],
@@ -1091,6 +1521,8 @@ def run_chat(
             seq = room.post(role, "say", text, turn=holder["turn"])
         else:
             text = f"（这次发言没有完成：{result.status}，{_brief(proposal.get('error'), 200)}）"
+            if result.status == "cancelled" and state["status"] is not None:
+                text = "（讨论已经有结果，这一轮提前收尾）"  # stopped because the room was decided, not a failure
             retry = result.status in RETRY_STATUSES or (holder.get("watchdog") and result.status == "cancelled")
             if retry and not cancel.is_set() and state["status"] is None:
                 # Cat Café keeps a failed target's work queued; we put it back once, at the front
@@ -1371,7 +1803,8 @@ def run_chat(
             for _, invocation, _, _ in running.values():
                 invocation.stop.set()
             return bool(running)
-        if settings.token_budget and (usage["total_tokens"] or 0) >= settings.token_budget:
+        billed = (usage["total_tokens"] or 0) - (usage.get("cached_tokens") or 0)  # cached prompt tokens are near free
+        if settings.token_budget and billed >= settings.token_budget:
             state["status"], state["stop_reason"] = "no_consensus", "token_budget"
             return True
         if room.pending_judge is not None and not before_judge(room.pending_judge):
@@ -1429,8 +1862,12 @@ def run_chat(
             "uid": request.uid, "split": case.split, "source": str(case.source),
             "hard_logic_py": list(case.constraints), "visibility": "evaluation_only"})
         guide_tools = guide_tools or ToolService(config.upstream_root, role="guide", timeout=config.timeout_seconds)
-        driver_tools = driver_tools or ToolService(config.upstream_root, role="driver",
+        driver_tools = driver_tools or ToolService(config.upstream_root,
+                                                   role="driver_strict" if settings.strict_roles else "driver",
                                                    timeout=config.timeout_seconds)
+        room.route_tools = driver_tools  # fill_routes calls goto with the driver's own inventory
+        if settings.strict_roles:  # the driver writes order and times; routes come only from fill_routes
+            driver_tools = HiddenTools(driver_tools, {"goto"})
 
         if settings.evidence:  # C1: earlier development runs, never this case, never the evaluation split
             room.evidence = EvidenceStore()
@@ -1454,9 +1891,11 @@ def run_chat(
                 room.mailbox.enqueue("steward", "user", "opening",
                                      "用户提出了新需求。请先写需求卡，然后行首 @ 下一个该接手的人。", trigger=seq)
             else:
+                kickoff = STRICT_OPENING if settings.strict_roles else {}
                 for role in ROLES:  # Cat Café ideate: the user @-ing several cats starts them all at once
                     room.mailbox.enqueue(role, "user", "opening",
-                                         "用户提出了新需求。请从你的职责出发先发表看法、开始工作。", trigger=seq)
+                                         kickoff.get(role, "用户提出了新需求。请从你的职责出发先发表看法、开始工作。"),
+                                         trigger=seq)
 
         with ThreadPoolExecutor(max_workers=settings.workers, thread_name_prefix="travel-chat") as pool:
             while True:
