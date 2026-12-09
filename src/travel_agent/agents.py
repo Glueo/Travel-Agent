@@ -20,7 +20,7 @@ from .extract import ExtractionError, extract_json_object, extract_plan
 from .prompts import load_prompt
 from .provider import ChatProvider, LoopLimits
 
-ROLE_MAX_TOKENS = {"steward": 2048, "guide": 8192, "driver": 8192, "planner": 8192}
+ROLE_MAX_TOKENS = {"steward": 4096, "guide": 8192, "driver": 16384, "planner": 8192}  # driver: room for reasoning
 CANDIDATE_GROUPS = ("attractions", "restaurants", "hotels")
 
 

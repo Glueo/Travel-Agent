@@ -450,7 +450,10 @@ class Room:
         self.self_checks = 0
         self.held_calls = 0
         self.warnings: dict[str, str] = {}
-        self.mailbox = Mailbox(settings.limits, on_event=self._mailbox_event)
+        limits = settings.limits
+        if settings.strict_roles and limits == MailLimits():  # more roles hand work around: more room to do it
+            limits = MailLimits(max_hops=30, max_turns_per_role=10)
+        self.mailbox = Mailbox(limits, on_event=self._mailbox_event)
         self.asks = AskBook(timeout=settings.ask_timeout, max_per_role=settings.max_asks_per_role)
         # -- stage 9 --
         self.models = models or {}
@@ -475,6 +478,8 @@ class Room:
         self.dispatch_log: list[dict[str, Any]] = []         # recent mailbox events for the scheduling panel
         self.queue_ledger: dict[str, dict[str, Any]] = {}    # every work item's life: queued → processing → handled
         self.refused_count = 0
+        self.artifact_counts: dict[str, int] = {}
+        self.check_problems: dict[str, list[str]] = {}       # plan fingerprint -> what check_plan reported
         self.evidence: EvidenceStore | None = None
         self.notebook: Notebook | None = None
         self.cues: Cues | None = None
@@ -482,6 +487,13 @@ class Room:
                                          ("notebook", settings.notebook), ("cues", bool(settings.lessons)),
                                          ("strict", settings.strict_roles)) if on}
         self.hub = CallbackHub(self, options=options)
+
+    def artifact(self, folder: str, invocation: Invocation) -> str:
+        """A fresh file name per call: a role may call the same tool twice in one turn (RunArtifacts never
+        overwrites, so reusing the invocation id crashed the turn with FileExistsError)."""
+        with self.lock:
+            self.artifact_counts[folder] = self.artifact_counts.get(folder, 0) + 1
+            return f"{folder}/{self.artifact_counts[folder]:03d}-{invocation.id}.json"
 
     def _mailbox_event(self, kind: str, data: dict[str, Any]) -> None:
         """Every mailbox event goes to events.jsonl and, briefly, to the live scheduling panel."""
@@ -653,7 +665,7 @@ class Room:
                 "thread": thread, "older": older, "inbox": inbox,
                 "warning": self.warnings.pop(role, None),
                 "progress": self.progress_lines() if self.settings.strict_roles else None,
-                "turns_left": self.settings.limits.max_turns_per_role - self.mailbox.turns[role],
+                "turns_left": self.mailbox.limits.max_turns_per_role - self.mailbox.turns[role],
                 "asks_left": self.settings.max_asks_per_role - self.asks.used[role],
             }
             if cold:
@@ -829,6 +841,7 @@ class Room:
         with self.lock:
             key = plan_key(plan)
             self.check_results[key] = self.check_results.get(key, False) or passed
+            self.check_problems[key] = problems
         self.run.write_json(f"self_checks/{number:03d}.json", {"role": invocation.role, "passed": passed,
                                                                "problems": problems})
         self.run.event("self_check", {"number": number, "role": invocation.role, "passed": passed,
@@ -866,7 +879,7 @@ class Room:
         with self.lock:
             self.card = checked
         invocation.worked = True
-        self.run.write_json(f"cards/{invocation.id}.json", {"card": checked.to_dict(), "corrected": corrected})
+        self.run.write_json(self.artifact("cards", invocation), {"card": checked.to_dict(), "corrected": corrected})
         self.post(invocation.role, "card", "（更新了需求卡）" + _json(checked.to_dict()["hard"]))
         return {"status": "ok", "corrected": corrected}
 
@@ -893,7 +906,7 @@ class Room:
         note = str(arguments.get("note") or "").strip()
         self.post(invocation.role, "outline", "（每日骨架）" + (note + "\n" if note else "\n")
                   + "\n".join(division.render_outline(days)) + (f"\n（去掉了：{'；'.join(dropped)}）" if dropped else ""))
-        self.run.write_json(f"outlines/{invocation.id}.json", {"days": days, "dropped": dropped})
+        self.run.write_json(self.artifact("outlines", invocation), {"days": days, "dropped": dropped})
         return {"status": "ok", "days": len(days), "dropped": dropped}
 
     def tool_hotel(self, invocation: Invocation, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -943,7 +956,7 @@ class Room:
             self.drafts[invocation.role] = plan
         invocation.worked = True
         spent = cost_by_category(plan)
-        self.run.write_json(f"drafts/{invocation.id}.json", {"plan": plan, "problems": problems})
+        self.run.write_json(self.artifact("drafts", invocation), {"plan": plan, "problems": problems})
         return {"status": "ok", "routes_filled": filled, "spent": spent, "total": round(sum(spent.values()), 2),
                 "problems": problems,
                 "note": "草稿已存好；check_plan / propose_plan 省略 plan 就用这份。有 problems 就改时间后再 fill_routes。"}
@@ -968,6 +981,8 @@ class Room:
                 lines.append(f"管家选定的住宿：{self.hotel['name']}（每间 {self.hotel['price'] if self.hotel['price'] is not None else '?'} 元，"
                              f"{self.hotel['room_type']} 人间 × {self.hotel['rooms']} 间）")
         lines.append("已经做过的事不要重做；要改就说明改什么、为什么。")
+        lines.append("表态反对时必须给依据（basis：用户原话 / 需求卡 / check_plan 报出的问题 / 候选清单，并在 quote 里引用原文）；"
+                     "路线、交通费和计费由程序用官方数据算出，check_plan 没报问题的地方不要质疑。")
         return lines
 
     def tool_set_budget(self, invocation: Invocation, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -989,7 +1004,7 @@ class Room:
         self.post(invocation.role, "budget", f"（预算分配）{lines}，合计 {total:g} 元"
                   + (f"（用户预算 {budget:g}）" if budget is not None else "") + (f"。{note}" if note else ""),
                   split=split)
-        self.run.write_json(f"budget/{invocation.id}.json", {"split": split, "total": total, "budget": budget})
+        self.run.write_json(self.artifact("budget", invocation), {"split": split, "total": total, "budget": budget})
         result = {"status": "ok", "total": total, "budget": budget}
         if over:
             result["warning"] = f"五类合计 {total:g} 元超过用户预算 {budget:g} 元，请调低"
@@ -1027,6 +1042,10 @@ class Room:
     # -- stage 9: rules on objections (D2) -------------------------------------------------
     def objection_refusal(self, invocation: Invocation, decision: str, basis: str | None,
                           quote: str | None) -> str | None:
+        if self.settings.strict_roles and decision == "object":
+            refusal = self.grounded_objection(basis, quote)
+            if refusal:
+                return refusal
         if not self.settings.strict_objections:
             return None
         if decision == "agree":
@@ -1041,6 +1060,36 @@ class Room:
             card = _json(self.card.to_dict()) if self.card else ""
             if _squash(quote) not in _squash(card):
                 return "quote 不在需求卡里；请引用需求卡的条目原文"
+        return None
+
+    def grounded_objection(self, basis: str | None, quote: str | None) -> str | None:
+        """Approach G: an objection must rest on something checkable. In real runs a plan that had passed
+        every official check (hidden constraints included) was voted down for "the walk from the metro
+        to the airport looks too short" (a route the official goto tool itself returned) and never reached
+        the judge. Routes, fares and costs come from official data through fill_routes; doubting them is
+        not grounds for an objection."""
+        if basis not in ("user", "card", "check", "candidates") or not quote:
+            return ("反对要写依据：basis（user 用户原话 / card 需求卡 / check 自查报出的问题 / candidates 候选清单）"
+                    "和 quote（依据里的原文）。路线、交通费和计费由程序用官方数据算出，不能作为反对理由。")
+        squash = _squash(quote)
+        if basis == "user" and squash not in _squash(self.request.nature_language):
+            return "quote 不在用户原话里；请一字不差地引用用户说的那句"
+        if basis == "card" and squash not in _squash(_json(self.card.to_dict()) if self.card else ""):
+            return "quote 不在需求卡里；请引用需求卡的条目原文"
+        if basis == "check":
+            latest = self.latest()
+            problems = self.check_problems.get(plan_key(latest["plan"])) if latest else None
+            if problems is None:
+                return "这一版还没有自查记录；先用 check_plan 查一遍（不带 plan 就查最新草稿），再按报出的问题反对"
+            if not problems:
+                return "check_plan 对这一版没有报出任何问题，不能以 check 为依据反对；路线和费用由官方数据算出"
+            if not any(squash in _squash(item) or _squash(item) in squash for item in problems):
+                return "quote 要引用 check_plan 对这一版报出的问题原文：" + "；".join(problems[:3])
+        if basis == "candidates":
+            with self.lock:
+                pool = _json({group: list(self.candidates[group]) for group in GROUPS})
+            if squash not in _squash(pool):
+                return "quote 不在候选清单里；请引用候选清单的原文"
         return None
 
     # -- stage 9 tools, dispatched by CallbackHub ---------------------------------------------

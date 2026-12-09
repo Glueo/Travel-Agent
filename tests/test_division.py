@@ -148,3 +148,38 @@ def test_the_strict_driver_does_not_see_goto_but_fill_routes_still_uses_it():
     assert {tool["name"] for tool in hidden.catalog()["tools"]} == {"intercity_transport_select"}
     assert "fill_routes" in hidden.call("goto", {})["error"]
     assert base.call("goto", {"start": "a", "end": "b", "start_time": "09:00"})["status"] == "ok"
+
+
+def steward_twice(task, tools, me):
+    call(tools, me, "write_card", {"card": CARD})
+    call(tools, me, "write_card", {"card": CARD})  # the same tool twice in one turn must not crash it
+    call(tools, me, "set_budget", {"intercity": 400, "hotel": 0, "food": 300, "attractions": 100, "local": 100})
+    call(tools, me, "set_budget", {"intercity": 300, "hotel": 0, "food": 400, "attractions": 100, "local": 100})
+    return "卡和预算好了。"
+
+
+def doubting_vote(task, tools, me):
+    version = (task.materials.get("latest_plan") or {}).get("version")
+    if version is None:
+        return "等提案。"
+    bad = call(tools, me, "vote", {"version": version, "decision": "object", "reason": "步行到机场太近了",
+                                   "basis": "check", "quote": "步行 450 米"})
+    assert bad["status"] == "invalid_input" and "没有报出任何问题" in bad["error"]
+    call(tools, me, "vote", {"version": version, "decision": "agree", "reason": "可以"})
+    return f"第 {version} 版同意。"
+
+
+def test_repeated_tools_do_not_crash_and_ungrounded_objections_are_refused(tmp_path):
+    steward = ChatRole("steward", steward_twice, default=doubting_vote, delay=0.02)
+    guide = ChatRole("guide", guide_turn, default=agree, delay=0.02)
+    driver = ChatRole("driver", "等候选。", driver_turn, default="好的。", delay=0.02)
+    config = Config(tmp_path, tmp_path / "data", tmp_path / "runs", 5.0, "easy", "u1")
+    outcome = chatroom.run_chat(config, CASE, steward=steward, guide=guide, driver=driver,
+                                guide_tools=StrictInventory("guide", {"attractions_select"}),
+                                driver_tools=Routes("driver_strict", ROLE_TOOLS["driver_strict"]),
+                                validate=Checks(ok_report()), check_environment=lambda _: {"ready": True},
+                                settings=chatroom.ChatSettings(poll_seconds=0.01, strict_roles=True))
+    path = Path(outcome["run_dir"])
+    assert outcome["status"] == "passed", outcome
+    assert len(list((path / "budget").glob("*.json"))) == 2 and len(list((path / "cards").glob("*.json"))) == 2
+    assert not [m for m in thread(path) if m["kind"] == "error"]
