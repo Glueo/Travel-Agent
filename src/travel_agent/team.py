@@ -7,7 +7,7 @@
     repair once: guide revises candidates if it owns any issue, then driver revises the plan
     check again in full
 
-Stage 6 (`--mode collab`, approach D) keeps that skeleton and gives the driver two
+Stage 6 (`--mode collab`, Workflow) keeps that skeleton and gives the driver two
 extra tools (collab.py): check_plan, to see the visible problems before handing the
 plan over, and ask, to put one question to the guide or the steward. Both are
 bounded per driver invocation; the hidden constraints are never evaluated by either.

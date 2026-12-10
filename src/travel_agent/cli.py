@@ -17,7 +17,7 @@ from .tools import ToolService
 from .agents import team_roles
 from .batch import run_batch
 from .cases import load_case_list
-from .compare import APPROACHES, fingerprint, freeze, run_compare
+from .compare import APPROACHES, fingerprint, freeze, resolve_approach, run_compare
 from .features import Features, add_arguments as add_feature_arguments
 from . import lessons as lesson_store
 from .team import run_team
@@ -41,9 +41,11 @@ def parser():
     run.add_argument("--uid")
     batch = commands.add_parser("batch", help="对 cases.json 里的一组样本逐条 run 并汇总（会真实调用模型）")
     for command in (run, batch):
-        command.add_argument("--mode", choices=["single", "team", "collab", "chat"], default="single",
-                             help="single 单个规划师；team 管家+导游+司机；collab 在 team 基础上司机可自查、可提问；"
-                                  "chat 三人对等群聊（互相 @、异步提问、三人一致后才判定）")
+        command.add_argument("--mode", choices=["single", "workflow", "agentic", "team", "collab", "chat"],
+                             default="single",
+                             help="single 单 Agent；workflow 管家→导游→司机（司机可自查、可提问）；agentic 三人群聊协作"
+                                  "（职责收窄、互相 @ 与提问、三人一致后才判定）。team / collab / chat 是底层写法："
+                                  "collab 即 workflow，chat --chat-roles strict 即 agentic")
         command.add_argument("--model", help="single 模式的规划师模型，默认取 travel.toml [models] planner")
         command.add_argument("--max-repairs", type=int, default=1, help="核查不通过时最多修复几次，0 为不修复")
         command.add_argument("--feedback", choices=["user", "oracle"], default="user",
@@ -56,14 +58,21 @@ def parser():
     frozen = commands.add_parser("freeze", help="把 development 样本冻结为正式评测集，并记下代码指纹（只能做一次）")
     frozen.add_argument("--cases", type=Path, default=Path("experiments/cases.json"))
     frozen.add_argument("--from", dest="source", default="development")
-    compare = commands.add_parser("compare", help="在冻结评测集上依次跑 A/B/C/D 几种做法并出对照表（会真实调用模型）")
+    compare = commands.add_parser("compare", help="在冻结评测集上对照单 agent、workflow、agentic 三类系统（会真实调用模型）")
     compare.add_argument("--cases", type=Path, default=Path("experiments/cases.json"))
     compare.add_argument("--set", dest="case_set", default="frozen_evaluation")
-    compare.add_argument("--approaches", default="A,B,C", help="逗号分隔，例如 A,B 或 B,C16,D")
-    compare.add_argument("--repeats", type=int, default=1, help="每种做法在同一批样本上重复跑几次，表里报平均和范围")
+    compare.add_argument("--approaches", default="single,workflow,agentic",
+                         help="逗号分隔：single（单 agent）、workflow、agentic，以及它们的变体，例如 workflow-basic-budget")
+    compare.add_argument("--repeats", type=int, default=1, help="每一类在同一批样本上重复跑几次，表里报平均和范围")
     compare.add_argument("--resume", type=Path,
                          help="接着一个 compare 目录（runs/compare-…）跑：只重跑中断的和网关/额度出错的样本")
-    for command in (batch, compare):
+    steer = commands.add_parser("steer", help="中途改需求对照：Agentic 中途插话 vs Workflow 停下重跑（会真实调用模型）")
+    steer.add_argument("--cases", type=Path, default=Path("experiments/steer_cases.json"))
+    steer.add_argument("--approaches", default="agentic,workflow",
+                       help="agentic（中途插话）、workflow（停下后重跑），逗号分隔")
+    steer.add_argument("--after", type=float, default=60.0, help="运行开始后多少秒改需求，默认 60")
+    steer.add_argument("--models", help="覆盖 travel.toml 的模型，例如 steward=auto/gpt-6-luna,guide=codex/gpt-6.1-terra,driver=codex/gpt-6.1-sol#high")
+    for command in (batch, compare, steer):
         command.add_argument("--workers", type=int, default=1, help="同时跑几条样本，默认 1（逐条）")
         command.add_argument("--gateway-limit", type=int, help="同时发往网关的模型请求上限，默认等于 --workers")
     mcp = commands.add_parser("mcp", help="阶段 7.9：把某个角色的库存工具作为 MCP 服务器（stdio）提供给任意 MCP 客户端")
@@ -98,6 +107,10 @@ def parser():
 
 def main(argv=None):
     args = parser().parse_args(argv)
+    if getattr(args, "mode", None) == "workflow":  # the three kinds, spelled the way the README names them
+        args.mode = "collab"
+    elif getattr(args, "mode", None) == "agentic":
+        args.mode, args.chat_roles = "chat", "strict"
     code = 0
     try:
         config = load_config(args.config)
@@ -158,13 +171,24 @@ def main(argv=None):
                                resume=resolve(config, args.resume) if args.resume else None)
         elif args.command == "freeze":
             result = freeze(resolve(config, args.cases), Path(__file__).parent, source=args.source)
+        elif args.command == "steer":
+            from .steer import load_steer_cases, run_steer
+            labels = [resolve_approach(label) for label in args.approaches.split(",") if label.strip()]
+            if not labels or any(label not in ("agentic", "workflow") for label in labels):
+                raise ValueError("steer 只支持 agentic 和 workflow")
+            if args.models:
+                from .evalboard import apply_settings
+                pairs = dict(item.split("=", 1) for item in args.models.split(",") if "=" in item)
+                config = apply_settings(config, {"models": {role: model.strip() for role, model in pairs.items()}})
+            limit_gateway(args)
+            result = run_steer(config, load_steer_cases(resolve(config, args.cases)), approaches=labels,
+                               after=args.after, workers=args.workers, progress=progress)
         elif args.command == "compare":
             path = resolve(config, args.cases)
             cases = load_case_list(path, args.case_set)
-            labels = [label.strip().upper() for label in args.approaches.split(",") if label.strip()]
-            unknown = [label for label in labels if label not in APPROACHES]
-            if unknown or not labels:
-                raise ValueError(f"unknown approaches {unknown}; choose from {list(APPROACHES)}")
+            labels = [resolve_approach(label) for label in args.approaches.split(",") if label.strip()]
+            if not labels:
+                raise ValueError(f"no approaches given; choose from {list(APPROACHES)}")
             runners = {label: make_runner(APPROACHES[label]["mode"], APPROACHES[label]["max_repairs"], "user", None,
                                           APPROACHES[label].get("driver_budget"),
                                           features=Features.from_dict(APPROACHES[label].get("features")),
@@ -269,7 +293,7 @@ def lessons_command(config, args):
 def add_chat_arguments(command):
     """Stage 8 (--mode chat): the group chat's scheduling knobs."""
     group = command.add_argument_group("阶段 8 群聊（--mode chat）")
-    group.add_argument("--chat-workers", type=int, default=3, help="最多几个角色同时发言（1-3）；1 为固定顺序的做法 F1")
+    group.add_argument("--chat-workers", type=int, default=3, help="最多几个角色同时发言（1-3）；1 为固定发言顺序")
     group.add_argument("--chat-ask-timeout", type=float, default=240.0, help="一次群问的时限（秒），到点按已到的回答汇总")
     group.add_argument("--chat-token-budget", type=int, default=800_000, help="一次运行的 token 总预算，0 为不限")
     stage9 = command.add_argument_group("阶段 9 对齐 Cat Café（--mode chat）")
@@ -281,7 +305,7 @@ def add_chat_arguments(command):
     stage9.add_argument("--chat-review", action="store_true", help="交付前审查：判定前由非提案人用全新上下文对照用户原话审一遍")
     stage9.add_argument("--chat-strict", action="store_true", help="反对必须给依据并引用原文；管家同意前必须写过需求卡")
     stage9.add_argument("--chat-roles", choices=["open", "strict"], default="open",
-                        help="strict：职责收窄（做法 G）——司机只能查交通和路线，营业时间/坐标/价格要问导游，"
+                        help="strict：职责收窄（agentic 的默认）——司机只能查交通和路线，营业时间/坐标/价格要问导游，"
                              "钱归管家（set_budget / cost_breakdown），只有司机能提交方案；越权会被拒绝并提示去问谁")
     stage9.add_argument("--chat-evidence", action="store_true", help="证据库：可用 search_evidence 搜以前开发样本的运行记录")
     stage9.add_argument("--chat-notebook", action="store_true", help="角色笔记本：write_note，冷启动时看到自己最近的笔记")
@@ -350,6 +374,9 @@ def make_runner(mode, max_repairs, feedback, model, driver_budget=None, features
                        "stream": features.stream}
             if features.context != "none":
                 options["context"] = ContextPolicy(features.context, budget_tokens=features.context_budget)
+        if driver_budget == "team-total":
+            from .planner import TEAM_TOTAL_LIMITS
+            options["limits"] = TEAM_TOTAL_LIMITS
         planner = make_planner(model or config.model_for("planner"), **options)
         return run_single(config, case, planner, max_repairs=max_repairs, feedback_mode=feedback, cancel=cancel)
     return run_one

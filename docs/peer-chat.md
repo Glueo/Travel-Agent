@@ -1,4 +1,4 @@
-# 三人对等群聊（做法 F）
+# 三人对等群聊（Agentic 的第一版：开放群聊）
 
 比方：三个人在一个群里商量行程。谁想叫谁，就在消息开头写「@导游」（把便条塞进对方信箱，排队处理）；
 想同时问两个人，就用 ask 工具发一张「问卷」，立刻拿回编号继续干活，等对方都答完，群里会自动贴出「结果汇总」。
@@ -23,8 +23,8 @@
 
 ```bash
 python -m travel_agent run --mode chat --uid <样本>
-python -m travel_agent run --mode chat --chat-workers 1   # 串行对照 F1
-python -m travel_agent compare --approaches D,F,F1
+python -m travel_agent run --mode chat --chat-workers 1   # 固定发言顺序的对照（agentic-open-serial）
+python -m travel_agent compare --approaches workflow,agentic-open,agentic-open-serial
 ```
 
 产物：`turns/NNN-角色/`、`proposals/`、`asks/`、`chat/thread.json` 等。群聊 UI 里选「三人对等群聊」。

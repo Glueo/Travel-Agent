@@ -21,14 +21,13 @@ import urllib.request
 
 from . import llm
 from .cases import load_case_list
-from .compare import APPROACHES, fingerprint, run_compare
+from .compare import APPROACHES, LEGACY_APPROACHES, fingerprint, resolve_approach, run_compare
 from .config import MODEL_ROLES, Config
 
 COMPARE_NAME = re.compile(r"^compare-[0-9A-Za-z-]+$")
 MODEL_NAME = re.compile(r"^[\w./:@-]+$")
 EFFORT_CHOICES = ("default",) + llm.EFFORTS
-BOARD_APPROACHES = ("G", "D", "B")  # the page offers three modes; the CLI keeps every approach
-MODE_NAMES = {"G": "群聊并行", "D": "@串行", "B": "单规划师"}
+BOARD_APPROACHES = ("agentic", "workflow", "single")  # the three kinds; the CLI also runs their ablations
 DEFAULT_BASELINE = "compare-20261202T115254"
 
 
@@ -150,7 +149,7 @@ def summarize(rows: list[dict[str, Any]], total: int) -> dict[str, Any]:
             "errors": sum(1 for row in rows if row.get("status") in ("error", "failed")),
             "calls": mean("model_calls"), "tools": mean("tool_calls"), "tokens": mean("total_tokens"),
             "secs": mean("elapsed_seconds"), "cached": mean("cached_tokens"),
-            # collaboration (group-chat approaches F / G; None for the pipelines)
+            # collaboration (agentic group chat only; None for single agent and workflow)
             "asks": mean("asks"), "hops": mean("hops"), "turns": mean("turns"), "parallel": mean("max_roles_at_once"),
             "refusals": mean("boundary_refusals"), "budget_calls": mean("budget_calls"), "proposals": mean("proposals"),
             "consensus": (sum(1 for row in rows if row.get("consensus")) / len(rows)
@@ -193,7 +192,12 @@ class Batches:
             if any(job.alive() for job in self.jobs.values()):
                 raise ValueError("已经有一组批量评测在跑，等它结束或先停止")
         config = apply_settings(self.config, body.get("settings"))
-        labels = [label for label in body.get("approaches") or [] if label in APPROACHES]
+        labels = []
+        for label in body.get("approaches") or []:
+            try:
+                labels.append(resolve_approach(str(label)))
+            except ValueError:
+                pass
         if not labels:
             raise ValueError("至少选一种做法")
         case_set = body.get("set") or "frozen_evaluation"
@@ -270,7 +274,7 @@ class Batches:
         with self.lock:
             job = self.jobs.get(name)
         labels = ui.get("approaches") or [path.name for path in sorted(folder.iterdir())
-                                          if path.is_dir() and path.name in APPROACHES]
+                                          if path.is_dir() and (path.name in APPROACHES or path.name in LEGACY_APPROACHES)]
         cases = ui.get("cases") or (results or {}).get("cases")
         repeats = ui.get("repeats") or (results or {}).get("repeats") or 1
         if not cases:

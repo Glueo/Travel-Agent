@@ -1,4 +1,4 @@
-"""Strict roles, part 2: a division of labour where every role has real work (approach G).
+"""Strict roles, part 2: a division of labour where every role has real work (Agentic).
 
 Measured in the first real runs: the driver did nearly everything (trains, every goto between two
 stops, every price × people, the whole JSON) while the steward and the guide mostly waited. Cat

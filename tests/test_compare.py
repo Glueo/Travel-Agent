@@ -1,4 +1,4 @@
-"""Steps 4.1-4.2: freezing the evaluation set and the A/B/C comparison table, without models."""
+"""Steps 4.1-4.2: freezing the evaluation set and the comparison table, without models."""
 
 import json
 from pathlib import Path
@@ -87,15 +87,17 @@ def test_repeats_report_mean_and_range(tmp_path):
     assert (folder / "B" / "run2" / "summary.md").is_file()
 
 
-def test_c16_is_plain_team_with_the_collab_driver_budget(tmp_path, monkeypatch):
+def test_workflow_basic_budget_is_plain_team_with_the_collab_driver_budget(tmp_path, monkeypatch):
     from travel_agent import cli
     from travel_agent.compare import APPROACHES
     from travel_agent.config import load_config
     seen = {}
     monkeypatch.setattr(cli, "run_team", lambda config, case, **kw: seen.update(kw) or {"status": "passed"})
     config = load_config(ROOT / "travel.toml")
-    spec = APPROACHES["C16"]
+    spec = APPROACHES["workflow-basic-budget"]
     cli.make_runner(spec["mode"], spec["max_repairs"], "user", None, spec["driver_budget"])(config, None)
     assert "collaborate" not in seen and seen["driver"].limits.max_model_calls == 16
     assert seen["driver"].limits.max_tool_calls == 50
-    assert cli.parser().parse_args(["compare", "--approaches", "B,C16,D", "--repeats", "3"]).repeats == 3
+    assert cli.parser().parse_args(["compare", "--approaches", "single,workflow-basic-budget,workflow", "--repeats", "3"]).repeats == 3
+    from travel_agent.compare import resolve_approach
+    assert resolve_approach("C16") == "workflow-basic-budget" and resolve_approach("g") == "agentic"  # old letters still read

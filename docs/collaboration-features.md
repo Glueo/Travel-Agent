@@ -48,7 +48,7 @@
 | 决定 | 选了什么 | 备选 | 理由 |
 |---|---|---|---|
 | 并发方式 | 线程（ThreadPoolExecutor）+ 锁 + 角色槽位 | asyncio | 现有代码全是同步调用；线程改动小，且 contextvars 复制后界面观察点也能跟进线程 |
-| 草稿择优后谁来修 | 主司机的模型修 | 让胜出草稿的模型修 | 修复环节保持和 C/D 一致，只改变「第一版从哪来」这一个变量 |
+| 草稿择优后谁来修 | 主司机的模型修 | 让胜出草稿的模型修 | 修复环节保持和 Workflow 一致，只改变「第一版从哪来」这一个变量 |
 | 草稿怎么选 | 程序按可见问题数择优（平手取靠前的） | 让模型投票 | 可复现、不花 token、不会看到隐藏约束 |
 | 交接包 | 程序从完整记录拼出（查过什么、最后的草稿和问题） | 让模型写总结 | 程序拼的只含真实发生过的事，不会编；原文可用 session_search 找回 |
 | 交叉审查的约束 | 每条意见必须原文引用用户的话，否则丢弃 | 相信审查模型 | 防止审查模型凭空要求（比如用户没说的「五星酒店」） |
@@ -63,14 +63,14 @@ python -m travel_agent run --mode collab --drafts 3
 python -m travel_agent run --mode collab --context handoff --stream
 
 # 新做法的对照实验
-python -m travel_agent compare --approaches D,E,DS,DP3 --repeats 3 --workers 4
+python -m travel_agent compare --approaches workflow,workflow-parallel-ask,workflow-handoff,workflow-drafts --repeats 3 --workers 4
 ```
 
 | 做法 | 内容 |
 |---|---|
-| E | D + 并行互问 + 交叉审查 |
-| DS | D + 会话交接（上下文预算） |
-| DP3 | D + 三份草稿并行择优 |
+| `workflow-parallel-ask` | Workflow + 并行互问 + 交叉审查 |
+| `workflow-handoff` | Workflow + 会话交接（上下文预算） |
+| `workflow-drafts` | Workflow + 三份草稿并行择优 |
 
 ### 经验笔记流程
 

@@ -1,15 +1,11 @@
-"""Steps 4.1-4.2: freeze the evaluation set and compare approaches A, B, C (and D) on it.
+"""Freeze the evaluation set and compare the three kinds of system on it.
 
-    A  single planner, no repair            (stage 1)
-    B  single planner, one bounded repair   (stage 2)
-    C  steward + guide + driver, one repair (stage 3)
-    D  C + driver self-check + asking roles (stage 6.1-6.2)
-    C16  C with D's driver budget (16 rounds / 50 tool calls): the ablation that tells
-         how much of D's gain is the extra budget and how much is check_plan + ask
-  Collaboration features (Cat Café-inspired, see docs/collaboration-features.md):
-    E    D + ask_team (parallel questions) + cross-family review
-    DS   D + context handoff (Session Chain): same work, fewer prompt tokens?
-    DP3  D with three parallel driver drafts, the best one picked by visible checks
+    单 Agent   one planner model in a tool loop, one bounded repair
+    Workflow   steward -> guide -> driver in a fixed order; the driver may self-check and ask the others
+    Agentic    the three roles in one group chat, narrow per-role tools, judged only after they agree
+
+Each kind also has ablations (see APPROACHES): e.g. workflow-basic-budget is workflow without self-check
+and asking but with the same driver budget, which tells how much of workflow's gain is budget alone.
 
 `repeats` runs every approach several times on the same cases; the table then shows
 the mean and the range, because one run of 20 cases moves by a case or two by chance.
@@ -30,30 +26,61 @@ from typing import Any, Callable
 from .batch import RunOne, run_batch
 from .config import Config
 
+# Three kinds of system, each with its main setting first and its ablations after it.
 APPROACHES = {
-    "A": {"mode": "single", "max_repairs": 0, "name": "单 Agent"},
-    "B": {"mode": "single", "max_repairs": 1, "name": "单 Agent + 修复"},
-    "C": {"mode": "team", "max_repairs": 1, "name": "三角色 + 修复"},
-    "D": {"mode": "collab", "max_repairs": 1, "name": "三角色 + 自查互问 + 修复"},
-    "C16": {"mode": "team", "max_repairs": 1, "name": "三角色 + 修复（司机预算同 D）", "driver_budget": "collab"},
-    # stage 7: each names the switches it turns on (features.Features)
-    "E": {"mode": "collab", "max_repairs": 1, "name": "D + 并行互问 + 交叉审查",
-          "features": {"parallel_ask": True, "cross_review": True}},
-    "DS": {"mode": "collab", "max_repairs": 1, "name": "D + 会话交接（上下文预算）",
-           "features": {"context": "handoff"}},
-    "DP3": {"mode": "collab", "max_repairs": 1, "name": "D + 三份草稿并行择优", "features": {"drafts": 3}},
-    # stage 8: the peer group chat (chatroom.py); max_repairs 1 = the judge may rule twice, like D
-    "F": {"mode": "chat", "max_repairs": 1, "name": "三人对等群聊 + 共识后判定（并行）", "chat": {"workers": 3}},
-    "F1": {"mode": "chat", "max_repairs": 1, "name": "三人对等群聊 + 共识后判定（固定顺序）", "chat": {"workers": 1}},
-    # strict roles: F with narrow per-role tools, cross-role questions and a steward who owns the budget
-    "G": {"mode": "chat", "max_repairs": 1, "name": "三人群聊 + 职责收窄（越权须问人，并行开工）",
-          "chat": {"workers": 3, "strict_roles": True}},
-    # stage 9: F with every Cat Café alignment switch that changes behaviour (docs/chat-mechanisms.md)
-    "F0": {"mode": "chat", "max_repairs": 1, "name": "F 但每轮冷启动（阶段 8 的上下文方式）",
-           "chat": {"workers": 3, "session": "fresh"}},
-    "F+": {"mode": "chat", "max_repairs": 1, "name": "F + 门禁 + 交付前审查 + 反对须引用",
-           "chat": {"workers": 3, "gate": True, "review": True, "strict_objections": True}},
+    # 单 agent: one planner model in a tool loop
+    "single": {"mode": "single", "max_repairs": 1, "name": "单 Agent",
+               "driver_budget": "team-total"},  # the three roles' combined budget (32 rounds / 100 tools)
+    "single-norepair": {"mode": "single", "max_repairs": 0, "name": "单 Agent（不修复）"},
+    "single-small": {"mode": "single", "max_repairs": 1, "name": "单 Agent（12 轮额度）"},
+    # workflow: steward -> guide -> driver in a fixed order, checks, one repair by the owner of the problem
+    "workflow": {"mode": "collab", "max_repairs": 1, "name": "Workflow"},  # driver may self-check and ask
+    "workflow-basic": {"mode": "team", "max_repairs": 1, "name": "Workflow（司机不自查、不提问）"},
+    "workflow-basic-budget": {"mode": "team", "max_repairs": 1, "driver_budget": "collab",
+                              "name": "Workflow（司机不自查、不提问，额度同 Workflow）"},
+    "workflow-parallel-ask": {"mode": "collab", "max_repairs": 1, "name": "Workflow + 并行互问与交叉审查",
+                              "features": {"parallel_ask": True, "cross_review": True}},
+    "workflow-handoff": {"mode": "collab", "max_repairs": 1, "name": "Workflow + 会话交接（上下文预算）",
+                         "features": {"context": "handoff"}},
+    "workflow-drafts": {"mode": "collab", "max_repairs": 1, "name": "Workflow + 三份草稿并行择优",
+                        "features": {"drafts": 3}},
+    # agentic: the three roles in one group chat, no fixed order; the judge runs only on an agreed version
+    "agentic": {"mode": "chat", "max_repairs": 1, "name": "Agentic",
+                "chat": {"workers": 3, "strict_roles": True}},  # narrow per-role tools, division of labour
+    "agentic-open": {"mode": "chat", "max_repairs": 1, "name": "Agentic（不收窄职责）", "chat": {"workers": 3}},
+    "agentic-open-serial": {"mode": "chat", "max_repairs": 1, "name": "Agentic（不收窄职责，固定发言顺序）",
+                            "chat": {"workers": 1}},
+    "agentic-open-fresh": {"mode": "chat", "max_repairs": 1, "name": "Agentic（不收窄职责，每轮冷启动）",
+                           "chat": {"workers": 3, "session": "fresh"}},
+    "agentic-open-gated": {"mode": "chat", "max_repairs": 1, "name": "Agentic（不收窄职责，加门禁与交付前审查）",
+                           "chat": {"workers": 3, "gate": True, "review": True, "strict_objections": True}},
 }
+# Older runs and notes used letters; they still resolve so old result folders read correctly.
+LEGACY_APPROACHES = {"A": "single-norepair", "B": "single-small", "B32": "single", "C": "workflow-basic",
+                     "C16": "workflow-basic-budget", "D": "workflow", "E": "workflow-parallel-ask",
+                     "DS": "workflow-handoff", "DP3": "workflow-drafts", "F": "agentic-open",
+                     "F1": "agentic-open-serial", "F0": "agentic-open-fresh", "F+": "agentic-open-gated",
+                     "G": "agentic"}
+
+
+def resolve_approach(label: str) -> str:
+    """A current name, or an old letter mapped to its current name."""
+    label = label.strip()
+    if label in APPROACHES:
+        return label
+    old = LEGACY_APPROACHES.get(label.upper()) or LEGACY_APPROACHES.get(label)
+    if old:
+        return old
+    raise ValueError(f"unknown approach {label!r}; choose from {list(APPROACHES)}")
+
+
+def approach_name(label: str) -> str:
+    try:
+        return APPROACHES[resolve_approach(label)]["name"]
+    except ValueError:
+        return label
+
+
 METRICS = [
     ("schema_pass_rate", "格式通过率", "rate"), ("commonsense_pass_rate", "八项常识全过率", "rate"),
     ("hard_pass_rate", "隐藏约束全过率", "rate"), ("pass_rate", "整例通过率", "rate"),
@@ -149,7 +176,7 @@ def significance(results: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
     ci = {label: bootstrap_ci(value) for label, value in outcomes.items()}
     labels = list(outcomes)
     pairs = {}
-    reference = "D" if "D" in outcomes else labels[0]
+    reference = next((label for label in labels if label in ("workflow", "D")), labels[0])
     for label in labels:
         if label != reference and len(outcomes[label]) == len(outcomes[reference]):
             pairs[f"{reference} vs {label}"] = mcnemar(outcomes[reference], outcomes[label])
@@ -171,7 +198,7 @@ def render_comparison(results: dict[str, dict[str, Any]], cases: int, code: dict
     if repeats > 1:
         lines += [f"每种做法跑 {repeats} 次，表中是平均值，括号里是最低–最高。", ""]
     lines += [
-             "| 指标 | " + " | ".join(f"{label} {APPROACHES[label]['name']}" for label in labels) + " |",
+             "| 指标 | " + " | ".join(f"{label} {approach_name(label)}" for label in labels) + " |",
              "|---|" + "---|" * len(labels)]
     for key, title, kind in METRICS:
         lines.append(f"| {title} | " + " | ".join(_cell(results[label].get(key), kind,
@@ -217,7 +244,7 @@ def run_compare(config: Config, cases: list[dict[str, str]], runners: dict[str, 
     stop = stop or threading.Event()  # one Ctrl+C stops every remaining run and approach
     interrupted = forced = False
     for label, run_one in runners.items():
-        name = f"{label} {APPROACHES[label]['name']}"
+        name = f"{label} {approach_name(label)}"
         complete, broken = [], []
         for number in range(1, repeats + 1):
             if progress:

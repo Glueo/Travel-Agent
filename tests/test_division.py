@@ -1,4 +1,4 @@
-"""Approach G division of labour: the guide's day outline, the steward's hotel, routes and costs filled by code."""
+"""Agentic division of labour: the guide's day outline, the steward's hotel, routes and costs filled by code."""
 
 import json
 from pathlib import Path

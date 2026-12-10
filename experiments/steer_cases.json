@@ -1,0 +1,15 @@
+{
+  "notes": "中途改需求对照（travel steer）：每条样本在运行开始约 N 秒后改一个要求；改动由程序在最终方案上核对。",
+  "cases": [
+    {"split": "human", "uid": "h20241029143652031792", "purpose": "重庆→成都 3 天 1 人，原预算 1500",
+     "change": {"kind": "budget_cap", "value": 1200, "text": "不好意思，预算要降到 1200 元以内。"}},
+    {"split": "human", "uid": "h20241029143659983667", "purpose": "苏州→杭州 2 天 2 人，原预算 2000",
+     "change": {"kind": "hotel_by", "day": 1, "time": "20:00", "text": "第一天晚上 8 点前要回到酒店休息，后面的安排请调整一下。"}},
+    {"split": "human", "uid": "h20241029143709097610", "purpose": "上海→杭州 3 天 2 人，原预算 4000",
+     "change": {"kind": "hotel_price_cap", "value": 400, "text": "住宿换便宜一点的吧，每间每晚不要超过 400 元。"}},
+    {"split": "human", "uid": "h20241029143613424655", "purpose": "北京→深圳 3 天 4 人，原预算 10000",
+     "change": {"kind": "budget_cap", "value": 9000, "text": "总预算要压到 9000 元以内。"}},
+    {"split": "easy", "uid": "m20241028164927523772", "purpose": "上海→杭州 2 天 2 人，想吃江户烧肉",
+     "change": {"kind": "leave_by", "time": "18:00", "text": "最后一天的返程要改早一点，返程车次 18 点前出发。"}}
+  ]
+}

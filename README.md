@@ -20,14 +20,14 @@
 - 两种 @：回复行首 @ 进入对方信箱串行处理（`mentions.py`）；`ask` 工具发起异步提问，立即返回编号继续干活，对方答完后自动汇总成新消息，避免互相等待造成死锁（`callbacks.py` 中的提问状态机，含幂等、超时、迟到答复）。
 - 消息队列（`mailbox.py`）：唯一入队入口，负责去重合并、跳数上限、每人回合上限、排队上限和防乒乓（同一对角色来回推送超过阈值先警告后阻断）；同一角色串行、不同角色并行；失败的任务放回队首重试一次。
 - 回调鉴权：每个回合签发独立的 invocation id 和 token，回合结束即吊销，过期回合的工具调用会被拒绝。
-- 职责收窄与分工（做法 G，`--chat-roles strict`，见 [docs/strict-roles.md](docs/strict-roles.md)）：司机只查城际交通、决定顺序和时间；导游查地点并排每日骨架；管家拆预算、选住宿、核算每版花费；伸手用别人的工具会被程序拒绝，并提示该去问谁。相邻地点之间的路线和全部计费字段由程序调用官方 goto 补齐（`division.py` 的 `fill_routes`），结果存成草稿，提交时不必重发整版方案。
+- 职责收窄与分工（Agentic，`--chat-roles strict`，见 [docs/strict-roles.md](docs/strict-roles.md)）：司机只查城际交通、决定顺序和时间；导游查地点并排每日骨架；管家拆预算、选住宿、核算每版花费；伸手用别人的工具会被程序拒绝，并提示该去问谁。相邻地点之间的路线和全部计费字段由程序调用官方 goto 补齐（`division.py` 的 `fill_routes`），结果存成草稿，提交时不必重发整版方案。
 - 后台消息调度队列：@、`ask` 和程序通知都先进队列，空出来的角色取走自己的条目开一轮；页面上实时显示每个条目从排队、执行到处理完（或失败回队、被拒）的过程。
 - 协作细节：等待条件（`hold_ball`）、假终局检测（说了「交给某某」却没有真正路由时提醒）、新鲜度闸门（提方案前有未读新消息先返回预览）、用户中途插话（加急插队）、私聊提问、结构化交接。
 <img width="1672" height="997" alt="image" src="https://github.com/user-attachments/assets/555b5808-2f41-4998-93d7-c85cdcde42e6" />
 
 **上下文与记忆**
 - 会话延续（`chatkit.py`）：每个角色保留自己的对话，第一次发言看全量材料，之后只看增量；旧工具结果折叠成摘要；群规常驻系统提示词，保证每轮的提示词前缀逐字不变。
-- 按角色配置会话策略：做法 G 里管家每轮全新、只看现状，导游和司机延续会话并分别设封存阈值；回合结束后大段工具参数折叠成摘要；群聊记录按字数预算从新往旧取，长消息保留头尾。
+- 按角色配置会话策略：Agentic 里管家每轮全新、只看现状，导游和司机延续会话并分别设封存阈值；回合结束后大段工具参数折叠成摘要；群聊记录按字数预算从新往旧取，长消息保留头尾。
 - 上下文预算（`context.py`）：接近上限时压缩或封存会话，并让角色写五段式交接说明，新会话从交接说明接着做。
 - 按需加载与检索：Skills 按需展开规则（`skills.py`）；`read_messages`、`search_thread` 先看摘要、需要时再读全文。
 - 记忆（`memory.py`、`lessons.py`）：角色笔记本、运行后反思、从开发集运行中归纳经验笔记，人工审核后冻结才能使用，并防止评测题泄漏进经验。
@@ -160,11 +160,9 @@ export TRAVEL_LLM_API_KEY="sk-..."
 ## 快速开始：跑一条样本
 
 ```bash
-python -m travel_agent run                       # B：单规划师 + 最多修复 1 次（默认样本，上海→杭州 1 天）
-python -m travel_agent run --max-repairs 0       # A：不修复
-python -m travel_agent run --mode team           # C：三角色
-python -m travel_agent run --mode chat           # F：三人对等群聊
-python -m travel_agent run --mode chat --chat-roles strict   # G：职责收窄的群聊
+python -m travel_agent run                       # 单 Agent：一个规划师 + 最多修复 1 次（默认样本，上海→杭州 1 天）
+python -m travel_agent run --mode workflow       # Workflow：管家 → 导游 → 司机
+python -m travel_agent run --mode agentic        # Agentic：三人群聊协作
 ```
 
 结果在命令输出的 `run_dir`：`itinerary.md` 是中文行程表，`report.md` 是核查报告和版本历史。
@@ -177,7 +175,7 @@ python -m travel_agent serve          # 打开 http://127.0.0.1:8765 ，加 --op
 
 在聊天框里输入旅行需求（或从「样本」下拉选一条数据集样本），管家、导游、司机会像群成员一样依次发言、互相 @；每次工具调用、查询结果、核查报告都能点开看完整内容，正在跑的过程通过 SSE 实时推送，左侧可以打开 `runs/` 里的任何一次运行回放（命令行跑的也行）。自由输入的需求没有隐藏约束，按格式和八项检查判定，页面会标明。只用 Python 标准库，没有新增依赖。
 
-页面上有三种模式：群聊并行（做法 G，默认）、@串行（做法 D）、单规划师（做法 B）。
+页面上有三种模式：Agentic（默认）、Workflow、单 Agent。
 
 - **模型设置**（右上角）：网关地址，每个角色的模型和思考强度，每个角色可以先测一下能不能用。
 - **输入框三种用法**：自由输入、样本测试（开发集和冻结评测集）、批量评测。
@@ -191,11 +189,11 @@ python -m travel_agent serve          # 打开 http://127.0.0.1:8765 ，加 --op
 ## 实验流程
 
 ```bash
-python -m travel_agent batch                     # 7 条苏杭开发样本，做法 B
-python -m travel_agent batch --mode team         # 7 条苏杭开发样本，做法 C
-python -m travel_agent batch --mode collab       # 7 条苏杭开发样本，做法 D
+python -m travel_agent batch                     # 7 条苏杭开发样本，单 Agent
+python -m travel_agent batch --mode workflow     # 7 条苏杭开发样本，Workflow
+python -m travel_agent batch --mode agentic      # 7 条苏杭开发样本，Agentic
 python -m travel_agent freeze --from evaluation  # 冻结 20 条未见评测样本并记下代码指纹（只能一次）
-python -m travel_agent compare --approaches A,B,C16,D --repeats 3 --workers 4   # 每种做法跑 3 次
+python -m travel_agent compare --approaches single,workflow,agentic --repeats 3 --workers 4   # 三类各跑 3 次
 ```
 
 所有通过率的分母都是全部样本，没交出行程或出错的样本按未通过计。
@@ -209,15 +207,16 @@ python -m travel_agent compare --approaches A,B,C16,D --repeats 3 --workers 4   
 | `travel tools --role guide` / `travel tool <工具名> --args '<JSON>'` | 列举角色允许的库存工具 / 执行一次查询，支持分页、筛选、排序 |
 | `travel smoke` | 本地工具＋负例核查的端到端设施实验，不调用模型 |
 | `travel evaluate <行程.json>` | 对指定行程运行完整核查 |
-| `travel run [--mode single\|team\|collab\|chat] [--max-repairs 1] [--feedback user\|oracle] [--model <模型>]` | 为一条样本生成行程并核查、按需修复。最终状态 passed / exhausted（修复用完仍不过）/ invalid（可见检查全过，只有隐藏约束不过）/ failed（没交出行程）/ cancelled / error；退出码 0 通过、1 行程不合格、130 取消、2 错误 |
+| `travel run [--mode single\|workflow\|agentic] [--max-repairs 1] [--feedback user\|oracle] [--model <模型>]` | 为一条样本生成行程并核查、按需修复。最终状态 passed / exhausted（修复用完仍不过）/ invalid（可见检查全过，只有隐藏约束不过）/ failed（没交出行程）/ cancelled / error；退出码 0 通过、1 行程不合格、130 取消、2 错误 |
 | `travel batch [--mode ...] [--set development] [--workers N] [--resume <目录>]` | 对 `experiments/cases.json` 中一组样本 run 并汇总到 `runs/batch-<时间>/summary.md`；可并发、可断点续跑 |
 | `travel freeze [--from evaluation]` | 把一组样本复制为 frozen_evaluation，记录提示词和源码指纹；已冻结时拒绝 |
-| `travel compare [--approaches A,B,C16,D] [--repeats 3]` | 在冻结集上跑各种做法（可重复 N 次报平均和范围），输出格式、八项、隐藏约束、整例通过率和平均轮数、token、耗时 |
+| `travel compare [--approaches single,workflow,agentic] [--repeats 3]` | 在冻结集上对照三类系统（可重复 N 次报平均和范围），输出格式、八项、隐藏约束、整例通过率和平均轮数、token、耗时；消融变体见 `compare.py` 的 `APPROACHES` |
+| `travel steer [--approaches agentic,workflow] [--after 60]` | 中途改需求对照：Agentic 在运行中途收到改动并调整，Workflow 停下后带着新要求重跑；程序核对改动是否被满足，见 [docs/strict-roles.md](docs/strict-roles.md) |
 | `run` / `batch` 的协作增强开关 | `--parallel-ask` `--drafts N` `--stream` `--context none\|compress\|handoff\|hybrid` `--skills` `--cross-review` `--lessons <文件>` `--fallback`，默认全关 |
 | `travel mcp [--role guide]` | 把该角色的库存工具作为 MCP 服务器（stdio JSON-RPC）提供给 Claude Code 等客户端 |
 | `travel lessons collect\|approve\|archive\|freeze\|show` | 从开发集运行整理经验笔记，人工审核后冻结才能用 |
 | `travel serve [--port 8765] [--open]` | 启动群聊界面：选模型和思考强度，自由输入 / 样本测试 / 批量评测，实时观看群聊和调度队列，回放 `runs/` |
-| `run` / `batch` 的群聊开关 | `--mode chat` 是做法 F；再加 `--chat-roles strict` 是做法 G；其余 `--chat-*` 开关见 [docs/chat-mechanisms.md](docs/chat-mechanisms.md) |
+| `run` / `batch` 的群聊开关 | `--mode agentic` 是 Agentic（等同 `--mode chat --chat-roles strict`）；只用 `--mode chat` 是不收窄职责的开放群聊；其余 `--chat-*` 开关见 [docs/chat-mechanisms.md](docs/chat-mechanisms.md) |
 | `python -m travel_agent.cases [--evaluation]` | 从 easy/human CSV 重新筛出开发集（上海→苏杭 1–3 天），或按规则抽出 20 条评测集 |
 
 全局 `--config` 放在子命令前，配置中的路径相对配置文件解析。
@@ -237,21 +236,21 @@ travel-agent/
     llm.py / provider.py      模型调用、回复解析、有界工具循环 ChatProvider
     transport.py / extract.py goto 换算为交通段、从回答中取出 JSON
     prompts/                  planner / steward / guide / driver 提示词（不含隐藏约束，有测试守着）
-    planner.py                单规划师（做法 A、B）
+    planner.py                单 Agent 的规划师
     feedback.py               核查报告 → 中文问题清单；oracle 对照模式
     workflow.py               run_single：规划 → 核查 → 有界修复 → 复核
     agents.py                 管家、导游、司机三个角色；候选溯源 ground_candidates
-    review.py                 三角色审阅：可见检查按 flag 分派、需求卡逐条核对、候选范围
-    team.py                   run_team：三角色串行调度、版本号校验、按角色修复
+    review.py                 Workflow 审阅：可见检查按 flag 分派、需求卡逐条核对、候选范围
+    team.py                   run_team：Workflow 的串行调度、版本号校验、按角色修复
     itinerary.py              行程 JSON → 中文行程表
     cases.py / batch.py       样本筛选、批量运行汇总
-    compare.py                冻结评测集、A/B/C/C16/D 对照与重复实验
+    compare.py                冻结评测集、单 Agent / Workflow / Agentic 对照（含消融变体）与重复实验
     artifacts.py / process.py 运行目录与事件；JSON 子进程、超时、取消
     diagnostics.py / experiment.py  环境诊断；离线核查与 smoke
     live.py / timeline.py     运行过程的观察点（无观察者时不做事）；事件、消息、产物 → 群聊条目
     server.py / web/          群聊界面的本地服务（HTTP + SSE）与单页前端
     evalboard.py              页面上的模型设置、批量评测与看板数据
-    division.py               做法 G 的分工：每日骨架、选住宿、程序补路线和计费（fill_routes）
+    division.py               Agentic 的分工：每日骨架、选住宿、程序补路线和计费（fill_routes）
     parallel.py               多目标问答状态机、角色槽位、按完成顺序收结果
     context.py                上下文预算：压缩 / 交接 / 混合，session_search
     skills.py                 按需加载的规则技能

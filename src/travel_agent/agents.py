@@ -295,7 +295,7 @@ def team_roles(config: Any, *, collaborate: bool = False, big_driver_budget: boo
 
     In collab mode (6.1-6.2) the driver gets 4 more model rounds and 10 more tool calls,
     because check_plan and ask spend rounds of its own loop. `big_driver_budget=True`
-    gives a plain team driver the same budget (approach C16, the ablation).
+    gives a plain team driver the same budget (the workflow-basic-budget ablation).
     """
     big = collaborate if big_driver_budget is None else big_driver_budget
     if features is None or not features.enabled():  # stages 3-6 exactly as before

@@ -30,7 +30,6 @@ still marked "running" on disk is re-replayed every two seconds so it can be wat
 from __future__ import annotations
 
 from datetime import datetime
-from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
@@ -42,9 +41,9 @@ from urllib.parse import parse_qs, urlparse
 
 from . import llm
 from .cases import load_case_list
-from .compare import APPROACHES
+from .compare import APPROACHES, LEGACY_APPROACHES
 from .config import Config
-from .evalboard import BOARD_APPROACHES, DEFAULT_BASELINE, MODE_NAMES, EFFORT_CHOICES, Batches, apply_settings, \
+from .evalboard import BOARD_APPROACHES, DEFAULT_BASELINE, EFFORT_CHOICES, Batches, apply_settings, \
     gateway_models, gateway_ping, plain_settings
 from .data import BenchmarkCase, PlannerInput, load_case
 from .feedback import visible_passed
@@ -72,7 +71,7 @@ def validate_free(**kwargs: Any) -> dict[str, Any]:
 def default_runner(config: Config, case: BenchmarkCase, *, mode: str, max_repairs: int, cancel: threading.Event,
                    validate: Callable[..., dict[str, Any]]) -> dict[str, Any]:
     """The same workflows the CLI runs; only cancel and validate are passed in."""
-    if mode in ("chat", "chat_strict"):  # stage 8: the peer group chat; chat_strict = approach G
+    if mode in ("chat", "chat_strict"):  # chat = Agentic without narrow roles; chat_strict = Agentic
         from .chatroom import ChatSettings, chat_roles, run_chat
         settings = ChatSettings(max_submissions=max_repairs + 1, strict_roles=mode == "chat_strict")
         return run_chat(config, case, **chat_roles(config), settings=settings, validate=validate, cancel=cancel)
@@ -81,9 +80,10 @@ def default_runner(config: Config, case: BenchmarkCase, *, mode: str, max_repair
         from .team import run_team
         return run_team(config, case, **team_roles(config, collaborate=mode == "collab"),
                         max_repairs=max_repairs, validate=validate, cancel=cancel)
-    from .planner import make_planner
+    from .planner import TEAM_TOTAL_LIMITS, make_planner
     from .workflow import run_single
-    return run_single(config, case, make_planner(config.model_for("planner")), max_repairs=max_repairs,
+    return run_single(config, case, make_planner(config.model_for("planner"), limits=TEAM_TOTAL_LIMITS),
+                      max_repairs=max_repairs,
                       validate=validate, cancel=cancel)
 
 
@@ -168,7 +168,13 @@ class App:
         if not 0 <= max_repairs <= 3:
             raise ValueError("修复次数需在 0–3 之间")
         case, validate = self.case_from(body)
-        config = apply_settings(self.config, body.get("settings"))
+        settings = body.get("settings") or {}
+        gateway = (settings.get("gateway") or "").rstrip("/") if isinstance(settings, dict) else ""
+        if gateway and gateway != llm.resolve_base_url().rstrip("/") and any(
+                job.alive() for job in list(self.batches.jobs.values())):
+            # the gateway address is process-wide: switching it would move a running batch's calls too
+            raise ValueError("批量评测正在进行，暂时不能换网关；等它结束，或沿用当前网关 " + llm.resolve_base_url())
+        config = apply_settings(self.config, settings)
         live = LiveRun()
 
         def target() -> None:
@@ -215,8 +221,9 @@ class App:
         return {"models": self.config.models, "cities": list(CITIES), "samples": samples,
                 "gateway": llm.resolve_base_url(), "runs_dir": str(self.config.runs_dir),
                 "settings": plain_settings(self.config), "efforts": list(EFFORT_CHOICES),
-                "approaches": {label: MODE_NAMES[label] for label in BOARD_APPROACHES},
-                "approach_notes": {label: APPROACHES[label]["name"] for label in APPROACHES},
+                "approaches": {label: APPROACHES[label]["name"] for label in BOARD_APPROACHES},
+                "approach_names": {**{old: APPROACHES[new]["name"] for old, new in LEGACY_APPROACHES.items()},
+                                   **{label: spec["name"] for label, spec in APPROACHES.items()}},
                 "case_sets": self.batches.case_sets(), "baseline": baseline}
 
 

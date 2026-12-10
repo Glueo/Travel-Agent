@@ -11,7 +11,7 @@ so there is a single source of truth: editing planner.md edits the skills.
 
 In skills mode the driver's prompt keeps its role, its bottom lines, the always-needed
 "整体结构" and the output format, plus an index of the other skills; it reads a skill
-with the `load_skill` tool. Off by default, so approaches A-D keep their prompts.
+with the `load_skill` tool. Off by default, so the single agent and Workflow keep their prompts.
 """
 
 from __future__ import annotations

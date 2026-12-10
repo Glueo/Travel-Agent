@@ -210,7 +210,7 @@ LESSON_TOOL = {
     "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]},
     "paging": False,
 }
-# -- strict roles (approach G): the steward owns the money ------------------------------------
+# -- strict roles (Agentic): the steward owns the money ------------------------------------
 BUDGET_CATEGORIES = {"intercity": "城际交通", "hotel": "住宿", "food": "餐饮", "attractions": "门票",
                      "local": "市内交通"}
 BUDGET_TOOL = {
@@ -268,7 +268,7 @@ def boundary_hint(role: str, name: str) -> str:
 def tools_for(role: str, options: frozenset[str] | set[str] = frozenset(), *, stage9: bool = True) -> list[dict]:
     """The chat tools one role may call; `options` switches on the optional ones."""
     tools = [*COMMON_TOOLS, *ROLE_EXTRA_TOOLS[role]]
-    if "strict" in options:  # approach G: only the driver proposes; the steward owns the budget tools
+    if "strict" in options:  # Agentic: only the driver proposes; the steward owns the budget tools
         tools = [tool for tool in tools if tool["name"] != "propose_plan" or role == "driver"]
         if role == "steward":
             tools += BUDGET_TOOLS

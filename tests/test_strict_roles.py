@@ -1,4 +1,4 @@
-"""Approach G: strict roles in the group chat (narrow tools, refusals that say whom to ask, budget tools)."""
+"""Agentic: strict roles in the group chat (narrow tools, refusals that say whom to ask, budget tools)."""
 
 from travel_agent.callbacks import CallbackHub, boundary_hint, tools_for
 from travel_agent.chatroom import STRICT_OPENING, cost_by_category
@@ -32,8 +32,8 @@ def test_strict_tool_lists_and_hints():
     assert ROLE_TOOLS["driver_strict"] == {"intercity_transport_select", "goto"}
     assert "导游" in boundary_hint("driver", "attractions_id_is_open")
     assert "司机" in boundary_hint("guide", "propose_plan")
-    assert APPROACHES["G"]["chat"]["strict_roles"] is True
-    # without strict roles nothing changes (approach F keeps its open tools)
+    assert APPROACHES["agentic"]["chat"]["strict_roles"] is True
+    # without strict roles nothing changes (Agentic without narrow roles keeps its open tools)
     assert "propose_plan" in {tool["name"] for tool in tools_for("guide")}
 
 
@@ -177,3 +177,11 @@ def test_stop_ends_a_turn_while_its_model_call_is_still_waiting():
         pass
     assert time.monotonic() - started < 1.5
     assert interruptible(lambda: {"ok": True}, threading.Event()) == {"ok": True}
+
+
+def test_tidy_card_reads_wan_and_never_turns_words_into_a_tiny_budget():
+    from travel_agent.chatroom import tidy_card
+    card, _ = tidy_card({"hard": {"budget": "1.5万元"}})
+    assert card["hard"]["budget"] == 15000
+    card, _ = tidy_card({"hard": {"budget": "一万元"}})
+    assert card["hard"]["budget"] == "一万元"  # left for the card check to refuse, not read as 1 or None

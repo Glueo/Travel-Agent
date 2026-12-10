@@ -49,7 +49,7 @@ ROSTER: dict[str, dict[str, Any]] = {
                "ask_me": "交通怎么走、时间排不排得开"},
 }
 
-# Approach G (strict roles): narrower duties; what a role cannot do it must ask the owner for
+# Agentic (strict roles): narrower duties; what a role cannot do it must ask the owner for
 STRICT_ROSTER: dict[str, dict[str, Any]] = {
     "steward": {"duty": "写需求卡（write_card），用 set_budget 把预算拆成五类，用 choose_hotel 从候选里按预算选住宿，"
                         "用 cost_breakdown 算每版花费、哪类超支；审行程有没有违背用户原话",

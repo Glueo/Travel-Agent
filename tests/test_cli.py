@@ -72,7 +72,7 @@ def test_team_mode_and_comparison_commands_parse():
     from travel_agent.cli import parser
     args = parser().parse_args(["batch", "--mode", "team"])
     assert (args.mode, args.max_repairs, args.model) == ("team", 1, None)
-    assert parser().parse_args(["compare", "--approaches", "A,C"]).case_set == "frozen_evaluation"
+    assert parser().parse_args(["compare", "--approaches", "single,workflow"]).case_set == "frozen_evaluation"
     assert parser().parse_args(["freeze"]).source == "development"
 
 

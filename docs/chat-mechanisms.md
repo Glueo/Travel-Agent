@@ -80,8 +80,8 @@
 - **H1 看门狗**（F118）：一次发言超过 `--chat-turn-timeout`（默认 600 秒）就停下，它的工作项放回队列，重试一次。
 - **H2 重启恢复**（F048）：每次状态变化都原子写入 `chat/state.json`，内容包括消息、提案、表态、需求卡、候选、队列、计数。`travel run --mode chat --chat-resume <运行目录>` 从这里接着跑，上次中断时正在发言的角色会被重新叫起来。
 - **H3 状态表**：持球（holding → woken / replaced / expired / cancelled）和会话（cold / hot / sealed）都写成显式的转移表，非法转移直接报错。另外用随机操作序列做性质测试（各 25 个种子），检查 MultiAsk、持球、会话三张表都走不出合法路径。
-- **I1 统计检验**（F267）：compare 生成的报告（`runs/compare-*/results.md`）新增两项：每种做法通过率的 bootstrap 95% 置信区间，以及和 D（没有 D 时和第一个做法）逐例配对的 McNemar 精确检验。20 条样本时，一条样本就是 5 个点，这两项用来判断差别是不是偶然。
-- **I2 做法**：`F0`（F，但每轮冷启动，用来做对照）和 `F+`（F 加门禁、交付前审查、严格反对）。
+- **I1 统计检验**（F267）：compare 生成的报告（`runs/compare-*/results.md`）新增两项：每种做法通过率的 bootstrap 95% 置信区间，以及和 Workflow（没有时和第一个对照组）逐例配对的 McNemar 精确检验。20 条样本时，一条样本就是 5 个点，这两项用来判断差别是不是偶然。
+- **I2 对照组**：`agentic-open-fresh`（开放群聊，但每轮冷启动，用来做对照）和 `agentic-open-gated`（开放群聊加门禁、交付前审查、严格反对）。
 
 ## 8. 没有做的
 

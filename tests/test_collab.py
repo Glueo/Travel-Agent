@@ -276,7 +276,7 @@ def test_cli_collab_mode_and_approach_d(tmp_path, monkeypatch):
     from travel_agent.compare import APPROACHES
     from travel_agent.config import load_config
     assert cli.parser().parse_args(["batch", "--mode", "collab"]).mode == "collab"
-    assert APPROACHES["D"]["mode"] == "collab"
+    assert APPROACHES["workflow"]["mode"] == "collab"
     seen = {}
     monkeypatch.setattr(cli, "run_team", lambda config, case, **kw: seen.update(kw) or {"status": "passed"})
     config = load_config(Path(__file__).resolve().parents[1] / "travel.toml")

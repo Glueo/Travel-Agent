@@ -59,6 +59,12 @@ def render_repair(repair: dict[str, Any]) -> list[str]:
     ]
 
 
+# The single planner's budget when it is compared with the three roles: as many model rounds and tool calls
+# as steward (4) + guide (12) + collab driver (16) together, so the baseline is not starved (it ran out at
+# 12 rounds on a 3-day, 4-person task while the three roles together had 32).
+TEAM_TOTAL_LIMITS = LoopLimits(max_model_calls=32, max_tool_calls=100)
+
+
 def make_planner(
     model: str = DEFAULT_MODEL,
     *,

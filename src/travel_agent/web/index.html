@@ -380,7 +380,7 @@ td.case { white-space: normal; min-width: 13em; }
       <div id="single">
         <div class="opts">
           <label id="sampleBox" hidden>样本 <select id="sample" class="sample"></select></label>
-          <label>模式 <select id="mode"><option value="chat_strict">群聊并行（三人同时开工，越权须问人）</option><option value="collab">@串行（管家→导游→司机，司机可 @ 提问、自查）</option><option value="single">单规划师</option></select></label>
+          <label>模式 <select id="mode"><option value="chat_strict">Agentic（三人群聊协作）</option><option value="collab">Workflow（管家→导游→司机）</option><option value="single">单 Agent</option></select></label>
           <label>修复 <input type="number" id="repairs" min="0" max="3" value="1"> 次</label>
           <span id="basics">
             <label>出发 <select id="start"></select></label>
@@ -396,11 +396,11 @@ td.case { white-space: normal; min-width: 13em; }
       </div>
       <div id="batch" hidden>
         <div class="opts">
-          <span>做法</span><span class="chips" id="approaches"></span>
+          <span>系统</span><span class="chips" id="approaches"></span>
         </div>
         <div class="opts" style="margin-top:8px">
           <label>样本集 <select id="bset"></select></label>
-          <label>每种做法 <select id="brepeats"><option>1</option><option>2</option><option>3</option></select> 次</label>
+          <label>每类 <select id="brepeats"><option>1</option><option>2</option><option>3</option></select> 次</label>
           <label>并发 <select id="bworkers"><option>1</option><option>2</option><option>3</option><option selected>4</option><option>6</option><option>8</option></select> 条</label>
           <label>备注 <input type="text" id="bname" maxlength="60" placeholder="例如 terra 司机"></label>
         </div>
@@ -430,14 +430,14 @@ const SETTING_ROLES = [
   { key: "steward", desc: "整理需求卡，审阅预算与边界" },
   { key: "guide", desc: "挑景点、餐厅、住宿候选" },
   { key: "driver", desc: "排往返、顺序、交通与时间" },
-  { key: "planner", desc: "只在「单规划师」模式和做法 A / B 中使用" },
+  { key: "planner", desc: "只在单 Agent 模式中使用" },
 ];
 const TAG_LABEL = { ask: "提问", ask_summary: "提问汇总", plan: "提案", vote: "表态", budget: "预算", candidates: "候选",
   card: "需求卡", outline: "每日骨架", handoff: "交接", hold: "等待", judge: "判定", refused: "未送达", boundary: "越权拦截", hint: "提示",
   nudge: "主持人", gate: "门禁", review: "审查", interject: "插话" };
 const EFFORT_LABEL = { default: "默认", minimal: "最低", low: "低", medium: "中", high: "高" };
 const STATUS = { passed: "通过", exhausted: "未通过", invalid: "未通过", failed: "失败", cancelled: "已取消", error: "出错", running: "运行中", interrupted: "已中断" };
-const MODE_LABEL = { chat: "群聊", team: "串行", collab: "@串行", single: "单规划师" };
+const MODE_LABEL = { chat: "Agentic", team: "Workflow", collab: "Workflow", single: "单 Agent" };
 const BATCH_STATUS = { running: "进行中", stopping: "正在停止", done: "已完成", stopped: "已停止" };
 const SET_LABEL = { frozen_evaluation: "冻结评测集", development: "苏杭开发集", evaluation: "评测集（未冻结）" };
 const $ = (id) => document.getElementById(id);
@@ -716,7 +716,7 @@ function showEmpty() {
     <div class="modes">
       <div><b>自由输入</b>直接写一句旅行需求，按格式和八项常识检查判定。</div>
       <div><b>样本测试</b>选一条数据集样本，额外用官方隐藏约束评测。</div>
-      <div><b>批量评测</b>在整组样本上跑一种或多种做法，和以前的结果对照。</div>
+      <div><b>批量评测</b>在整组样本上跑单 Agent、Workflow、Agentic 中的一类或几类，和以前的结果对照。</div>
     </div>
     <p class="hint">右上「模型设置」可以给每个角色换模型和思考强度，所有模式通用。<br>模型网关：${esc(settings ? settings.gateway : meta.gateway || "")}</p></div>`;
 }
@@ -755,7 +755,7 @@ async function loadBatches() {
   rows.forEach((b) => {
     const div = el("div", "run"); div.dataset.batch = b.name;
     const p = b.progress.total ? b.progress.done / b.progress.total : 0;
-    const main = ["G", "D"].find((x) => b.approaches.includes(x)) || b.approaches[0];
+    const main = ["agentic", "workflow", "G", "D"].find((x) => b.approaches.includes(x)) || b.approaches[0];
     const s = b.summary[main];
     const title = b.title || (b.models ? `${short(b.models.driver)} 司机` : b.name.replace("compare-", ""));
     div.innerHTML = `<div class="req">${esc(title)}</div>
@@ -767,7 +767,7 @@ async function loadBatches() {
   });
   markActive();
 }
-const AN = (a) => (meta.approaches || {})[a] || a;
+const AN = (a) => (meta.approach_names || {})[a] || (meta.approaches || {})[a] || a;
 const short = (m) => String(m || "").replace(/^auto\//, "");
 
 // ---------- model settings ----------
@@ -881,11 +881,11 @@ async function send() {
   } catch (e) { $("err").textContent = "没能开始：" + e.message; }
   finally { $("go").disabled = false; }
 }
-let chosenApproaches = store.get("approaches", ["G"]).filter((k) => ["G", "D", "B"].includes(k));
-if (!chosenApproaches.length) chosenApproaches = ["G"];
+let chosenApproaches = store.get("approaches", ["agentic"]).filter((k) => ["agentic", "workflow", "single"].includes(k));
+if (!chosenApproaches.length) chosenApproaches = ["agentic"];
 function renderBatchOptions() {
   $("approaches").innerHTML = Object.entries(meta.approaches || {}).map(([k, n]) =>
-    `<button type="button" class="chip-toggle" data-approach="${k}" aria-pressed="${chosenApproaches.includes(k)}" title="做法 ${k}：${esc((meta.approach_notes || {})[k] || n)}">${esc(n)}</button>`).join("");
+    `<button type="button" class="chip-toggle" data-approach="${k}" aria-pressed="${chosenApproaches.includes(k)}" title="${esc(n)}">${esc(n)}</button>`).join("");
   $("bset").innerHTML = Object.entries(meta.case_sets || {}).map(([k, n]) => `<option value="${k}">${esc(SET_LABEL[k] || k)} · ${n} 条</option>`).join("");
   estimate();
 }
@@ -998,7 +998,7 @@ function renderBoard(t, base) {
       return `<td><b>${s ? fmt(s[k], f) : "—"}</b> ${s && o && hb !== null ? deltaSpan(s[k], o[k], hb, f === "pct" ? "pct" : "n") : ""}</td>${base ? `<td style="color:var(--muted)">${o ? fmt(o[k], f) : "—"}</td>` : ""}`; }).join("")}</tr>`;
   }
   table += "</tbody>";
-  const main = ["G", "D"].find((x) => t.approaches.includes(x)) || t.approaches[0];
+  const main = ["agentic", "workflow", "G", "D"].find((x) => t.approaches.includes(x)) || t.approaches[0];
   const keep = (c) => { const list = c.runs[main] || [], r = list[list.length - 1], old = basePasses(base, main, c.uid);
     if (boardFilter === "pass") return r && r.plan_passed; if (boardFilter === "fail") return r && !r.plan_passed;
     if (boardFilter === "better") return r && r.plan_passed && old && old.k * 2 < old.n;

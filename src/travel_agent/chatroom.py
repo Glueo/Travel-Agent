@@ -1,4 +1,4 @@
-"""Stage 8: the peer group chat behind `travel run --mode chat` (approach F).
+"""Stage 8: the peer group chat behind `travel run --mode chat` (Agentic without narrow roles).
 
 Stages 3-7 are a pipeline written in code: steward -> guide -> driver -> check -> repair.
 Here nobody is told when to speak. The three roles share one chat thread; a role
@@ -17,7 +17,7 @@ the program's two non-talking members:
 
 Scheduling (Cat Café QueueProcessor): one desk per role, `workers` roles at most at
 the same time; the same role never runs twice at once; with workers=1 the order is
-fixed (steward, guide, driver), which is approach F1.
+fixed (steward, guide, driver), which is Agentic with a fixed speaking order.
 
 Every message, push, refusal and turn is written to events.jsonl with its order, so a
 run can be replayed exactly as it happened; the thread itself is saved as chat/thread.json.
@@ -79,10 +79,10 @@ MESSAGE_CHARS = 800         # one chat message as shown to a role
 
 @dataclass(frozen=True)
 class ChatSettings:
-    workers: int = 3                 # roles that may speak at the same time (1 = approach F1)
+    workers: int = 3                 # roles that may speak at the same time (1 = Agentic with a fixed speaking order)
     ask_timeout: float = 240.0       # seconds before a group question is summarised with what arrived
     max_asks_per_role: int = 4
-    max_submissions: int = 2         # times the judge may be called (= 1 + repairs, like approach D)
+    max_submissions: int = 2         # times the judge may be called (= 1 + repairs, like Workflow)
     max_nudges: int = 2              # moderator reminders when the room goes quiet
     token_budget: int | None = 800_000
     limits: MailLimits = MailLimits()
@@ -109,11 +109,13 @@ class ChatSettings:
     session_roles: dict | None = None      # F33 per-role session strategy, e.g. {"steward": "fresh"}
     session_chars_roles: dict | None = None  # F33 per-role seal size (chars of carried history)
     thread_chars: int = 9000         # ContextAssembler-style budget for the thread a turn is shown
-    strict_roles: bool = False       # approach G: narrow tools per role; crossing a line is refused with
+    steer_after: float | None = None  # experiment: the user changes a requirement this many seconds in
+    steer_text: str | None = None     # ... with these words (sent like an interjection from the page)
+    strict_roles: bool = False       # Agentic: narrow tools per role; crossing a line is refused with
                                      # "ask @X instead"; only the driver proposes; the steward owns the budget
 
     def role_sessions(self) -> dict[str, str]:
-        """Approach G's recipe unless set: the steward judges the current state and needs no memory (fresh,
+        """Agentic's recipe unless set: the steward judges the current state and needs no memory (fresh,
         like Cat Café's Maine Coon run as one-shot `codex exec`); guide and driver keep their sessions."""
         if self.session_roles is not None:
             return dict(self.session_roles)
@@ -323,7 +325,7 @@ def chat_roles(config: Any, *, stream: bool = False, fallback: bool = False) -> 
             for role in ROLES}
 
 
-# Approach G: what each role starts on at the same moment (three things in parallel, nobody waits)
+# Agentic: what each role starts on at the same moment (three things in parallel, nobody waits)
 STRICT_OPENING = {
     "steward": "用户提出了新需求。请马上写需求卡（write_card），再用 set_budget 把预算拆成五类贴到群里；"
                "导游贴出酒店候选后，用 choose_hotel 按住宿预算选定住宿（候选还没有就用 hold_ball 等 candidates）。",
@@ -340,7 +342,7 @@ STRICT_OPENING = {
 class HiddenTools:
     """An inventory with some tools taken off the model's list (they stay usable by the program).
 
-    Approach G: in a real run the driver still called goto 17 times by hand and then fill_routes,
+    Agentic: in a real run the driver still called goto 17 times by hand and then fill_routes,
     paying for every route twice. Hiding goto leaves fill_routes as the one way to get routes."""
 
     def __init__(self, base: Any, hidden: set[str]):
@@ -360,7 +362,7 @@ class HiddenTools:
 
 
 def cost_by_category(plan: dict[str, Any]) -> dict[str, float]:
-    """Approach G: a plan's cost in the steward's five budget categories (same sums as the budget check)."""
+    """Agentic: a plan's cost in the steward's five budget categories (same sums as the budget check)."""
     spent = {key: 0.0 for key in BUDGET_CATEGORIES}
     kind = {"train": "intercity", "airplane": "intercity", "accommodation": "hotel", "breakfast": "food",
             "lunch": "food", "dinner": "food", "attraction": "attractions"}
@@ -398,12 +400,17 @@ def tidy_card(card: Any) -> tuple[Any, list[str]]:
     fixed: list[str] = []
     hard = card.get("hard") if isinstance(card.get("hard"), dict) else None
     if hard is not None and isinstance(hard.get("budget"), str):
-        digits = "".join(ch for ch in hard["budget"] if ch.isdigit() or ch == ".")
+        text = hard["budget"]
+        digits = "".join(ch for ch in text if ch.isdigit() or ch == ".")
         try:
-            hard["budget"] = float(digits) if digits else None
+            value = float(digits) if digits else None
         except ValueError:
-            hard["budget"] = None
-        fixed.append(f"hard.budget 改成数字 {hard['budget']}")
+            value = None
+        if value is not None and "万" in text:  # "1万" / "1.5万元" is ten thousands, not 1 yuan
+            value *= 10000
+        if value is not None:  # "一万元" and other words stay as they are: the card is refused, not guessed
+            hard["budget"] = value
+            fixed.append(f"hard.budget 改成数字 {value:g}")
     for (part, key), allowed in CARD_ENUMS.items():
         section = card.get(part)
         if isinstance(section, dict) and section.get(key) is not None and section.get(key) not in allowed:
@@ -776,7 +783,7 @@ class Room:
                                                                "plan": plan})
         spent = cost_by_category(plan)  # everyone sees the bill with the proposal, no extra tool call needed
         budget = self.card_or_default().hard.budget
-        bill = (f"\n花费：" + "、".join(f"{label} {spent[key]:g}" for key, label in BUDGET_CATEGORIES.items())
+        bill = ("\n花费：" + "、".join(f"{label} {spent[key]:g}" for key, label in BUDGET_CATEGORIES.items())
                 + f"，合计 {sum(spent.values()):g} 元" + (f"（预算 {budget:g}）" if budget is not None else ""))
         seq = self.post(invocation.role, "plan", f"（提交第 {version} 版行程）{summary}{bill}", version=version,
                         spent=spent)
@@ -883,7 +890,7 @@ class Room:
         self.post(invocation.role, "card", "（更新了需求卡）" + _json(checked.to_dict()["hard"]))
         return {"status": "ok", "corrected": corrected}
 
-    # -- strict roles (approach G) ------------------------------------------------------------
+    # -- strict roles (Agentic) ------------------------------------------------------------
     def boundary_refused(self, invocation: Invocation, name: str) -> dict[str, Any]:
         """A role reached for another role's tool: refuse, say whom to ask, and show it in the group."""
         hint = boundary_hint(invocation.role, name)
@@ -967,7 +974,7 @@ class Room:
             return json.loads(json.dumps(draft, ensure_ascii=False)) if draft else None
 
     def progress_lines(self) -> list[str]:
-        """Approach G: who has done their part (so a fresh turn does not redo it)."""
+        """Agentic: who has done their part (so a fresh turn does not redo it)."""
         with self.lock:
             lines = ["分工进度：",
                      f"- 管家：需求卡{'已写' if self.card else '未写'}；预算分配{'已定' if self.budget_split else '未定'}；"
@@ -1063,7 +1070,7 @@ class Room:
         return None
 
     def grounded_objection(self, basis: str | None, quote: str | None) -> str | None:
-        """Approach G: an objection must rest on something checkable. In real runs a plan that had passed
+        """Agentic: an objection must rest on something checkable. In real runs a plan that had passed
         every official check (hidden constraints included) was voted down for "the walk from the metro
         to the airport looks too short" (a route the official goto tool itself returned) and never reached
         the judge. Routes, fares and costs come from official data through fill_routes; doubting them is
@@ -1305,7 +1312,7 @@ class Room:
         return stopped
 
     def status_view(self) -> dict[str, Any]:
-        """F1: what the page shows next to the chat (queues, who is speaking, holds, votes, budgets)."""
+        """Stage 9 F1 (page): what the page shows next to the chat (queues, who is speaking, holds, votes, budgets)."""
         latest = self.latest()
         with self.lock:
             votes = {role: (latest["votes"].get(role) or ("pending",))[0] for role in ROLES} if latest else {}
@@ -1441,6 +1448,7 @@ def run_chat(
                 "boundary_refusals": summary["boundary_refusals"], "budget_calls": summary["budget_calls"],
                 **{key: summary[key] for key in ("hints", "gate_blocks", "review_blocks", "watchdog_stops",
                                                   "interjections", "friction", "holds_used", "session_seals")},
+                "steer_at": state.get("steer_at"), "billed_tokens_at_steer": state.get("tokens_at_steer"),
                 "run_dir": str(run.path), **({"error": error} if error else {})}
 
     def judge(version: int, *, final: bool = False) -> tuple[dict[str, Any], list[Issue]]:
@@ -1829,6 +1837,12 @@ def run_chat(
     def step(pool: ThreadPoolExecutor) -> bool:
         """One scheduler round; False when the room is done."""
         watchdog()
+        if (settings.steer_after is not None and settings.steer_text and state.get("steer_at") is None
+                and state["status"] is None and not cancel.is_set()
+                and time.monotonic() - started >= settings.steer_after):
+            state["steer_at"] = round(time.monotonic() - started, 3)  # the requirement changes mid-run
+            state["tokens_at_steer"] = (usage["total_tokens"] or 0) - (usage.get("cached_tokens") or 0)
+            room.interject(settings.steer_text)
         if cancel.is_set():
             for _, invocation, _, _ in running.values():
                 invocation.stop.set()

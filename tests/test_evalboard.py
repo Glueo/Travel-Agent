@@ -128,7 +128,7 @@ def test_batches_routes_list_and_show_cli_comparisons(tmp_path):
         assert get("/api/batches/compare-nope")[0] == 404
         status, meta = get("/api/meta")
         assert meta["settings"]["models"]["steward"] == "s" and meta["settings"]["efforts"]["steward"] == "low"
-        assert meta["baseline"] == "compare-20261202T115254" and "D" in meta["approaches"]
+        assert meta["baseline"] == "compare-20261202T115254" and "workflow" in meta["approaches"] and meta["approach_names"]["C16"].startswith("Workflow")
     finally:
         httpd.shutdown()
 
@@ -156,3 +156,30 @@ def test_a_running_run_without_new_events_is_listed_as_interrupted(tmp_path):
     os.utime(old, (time.time() - STALE_SECONDS - 60,) * 2)
     status = {row["run_id"]: row["status"] for row in list_runs(tmp_path)}
     assert status == {"20261201T000000-old": "interrupted", "20261201T000001-new": "running"}
+
+
+def test_single_gives_the_single_planner_the_three_roles_budget(monkeypatch):
+    from travel_agent import cli, planner, workflow
+    from travel_agent.compare import APPROACHES
+    seen = {}
+    monkeypatch.setattr(cli, "make_planner", lambda model, **options: seen.update(options) or "p")
+    monkeypatch.setattr(cli, "run_single", lambda *args, **kwargs: {"status": "passed"})
+    spec = APPROACHES["single"]
+    run_one = cli.make_runner(spec["mode"], spec["max_repairs"], "user", "m", spec.get("driver_budget"))
+    run_one(None, None)
+    assert seen["limits"] == planner.TEAM_TOTAL_LIMITS and seen["limits"].max_model_calls == 32
+
+
+def test_the_page_cannot_switch_gateways_under_a_running_batch(tmp_path, monkeypatch):
+    monkeypatch.setenv(llm.BASE_URL_ENV, "http://127.0.0.1:8787/v1")
+    app = server.App(Config(tmp_path, tmp_path / "data", tmp_path / "runs", 5.0, "easy", "u"),
+                     cases_path=tmp_path / "cases.json")
+    job = evalboard.Job("compare-x", tmp_path / "runs" / "compare-x")
+    job.thread = threading.Thread(target=time.sleep, args=(1,))
+    job.thread.start()
+    app.batches.jobs["compare-x"] = job
+    with pytest.raises(ValueError, match="暂时不能换网关"):
+        app.start({"text": "去杭州", "start_city": "上海", "target_city": "杭州", "days": 1, "people_number": 1,
+                   "settings": {"gateway": "http://127.0.0.1:9999/v1"}})
+    assert os.environ[llm.BASE_URL_ENV] == "http://127.0.0.1:8787/v1"
+    job.thread.join()
