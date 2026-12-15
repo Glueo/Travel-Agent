@@ -64,7 +64,7 @@ def build_request(
 ) -> urllib.request.Request:
     """Package one chat-completions call as an HTTP request without sending it.
 
-    A model written as "name#effort" (e.g. "auto/gpt-6.1-terra#high") is sent as model "name"
+    A model written as "name#effort" (e.g. "glm-5.3#high") is sent as model "name"
     with reasoning_effort "effort", so a role's thinking level travels with its model name.
     """
     if not model:

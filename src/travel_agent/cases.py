@@ -100,10 +100,16 @@ def load_case_list(path: Path, name: str = "development") -> list[dict[str, str]
 
 
 def main(argv: list[str] | None = None) -> int:
-    argv = sys.argv[1:] if argv is None else argv
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        prog="python -m travel_agent.cases",
+        description="从 easy/human CSV 重新筛出开发集（上海→苏杭 1–3 天），输出 uid 列表（JSON）")
+    parser.add_argument("--evaluation", action="store_true", help="改为按规则抽出 20 条评测集（排除开发集）")
+    args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     root = Path(__file__).resolve().parents[2]
     config = load_config(root / "travel.toml")
-    if "--evaluation" in argv:
+    if args.evaluation:
         development = load_case_list(root / "experiments/cases.json", "development")
         cases = select_evaluation(config.data_root, exclude=[item["uid"] for item in development])
     else:

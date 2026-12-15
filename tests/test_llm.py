@@ -14,7 +14,7 @@ def payload_of(request):
 
 
 def test_request_targets_chat_completions_with_post():
-    request = llm.build_request("auto/deepseek-v4.1-flash", MESSAGES, base_url="http://127.0.0.1:3425/v1/")
+    request = llm.build_request("deepseek-v4.1-flash", MESSAGES, base_url="http://127.0.0.1:3425/v1/")
     assert request.full_url == "http://127.0.0.1:3425/v1/chat/completions"
     assert request.get_method() == "POST"
     assert request.get_header("Content-type") == "application/json"

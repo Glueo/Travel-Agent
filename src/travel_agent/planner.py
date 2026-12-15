@@ -16,7 +16,7 @@ from .extract import extract_plan
 from .prompts import load_prompt
 from .provider import ChatProvider, LoopLimits
 
-DEFAULT_MODEL = "auto/deepseek-v4.1-flash"
+DEFAULT_MODEL = "deepseek-v4.1-flash"
 # A full plan JSON (every activity with its transports) easily exceeds llm.chat's 2048 default.
 PLANNER_MAX_TOKENS = 8192
 

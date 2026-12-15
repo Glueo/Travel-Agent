@@ -281,8 +281,8 @@ def test_cli_collab_mode_and_approach_d(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "run_team", lambda config, case, **kw: seen.update(kw) or {"status": "passed"})
     config = load_config(Path(__file__).resolve().parents[1] / "travel.toml")
     cli.make_runner("collab", 1, "user", None)(config, None)
-    assert seen["collaborate"] is True and seen["guide_answerer"].model == "auto/kimi-k3"
-    assert seen["steward_answerer"].model == "auto/deepseek-v4.1-flash"
+    assert seen["collaborate"] is True and seen["guide_answerer"].model == "kimi-k3"
+    assert seen["steward_answerer"].model == "deepseek-v4.1-flash"
     assert seen["driver"].limits.max_model_calls == 16
     seen.clear()
     cli.make_runner("team", 1, "user", None)(config, None)

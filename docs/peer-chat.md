@@ -6,6 +6,8 @@
 
 ## 对应 Cat Café 的技术点
 
+`F` 编号指 [clowder-ai](https://github.com/zts212653/clowder-ai) 仓库 `docs/features/` 下的功能文档。
+
 | 我们 | Cat Café | 作用 |
 |---|---|---|
 | `mentions.py` 行首 @ 解析（去掉代码块、别名、@所有人） | 回复里 @ → A2A 链 | 第一种 @：入队串行 |
@@ -40,4 +42,4 @@ python -m travel_agent compare --approaches workflow,agentic-open,agentic-open-s
 
 结果里新增 `requeued`（重排次数）和 `held_calls`（被闸门拦下的调用次数）。
 
-有意不同：问链深度我们是 2（被问的人还能再问第三个人，但不能回头问），Cat Café 是 1（正在回答群问的猫不能再发起群问）。
+有意不同：问链深度我们是 2（被问的人还能再问第三个人，但不能回头问），Cat Café 是 1（正在回答群问的 Agent 不能再发起群问）。

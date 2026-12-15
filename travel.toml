@@ -10,9 +10,9 @@ timeout_seconds = 30
 split = "easy"
 uid = "e20241028160248698752"
 
-# 每个角色用哪个模型（3.1）。缺项时 travel 会报错，不会自动猜。
+# 每个角色用哪个模型，填你的服务商或网关里的模型名。缺项时 travel 会报错，不会自动猜。
 [models]
-planner = "auto/deepseek-v4.1-flash"
-steward = "auto/deepseek-v4.1-flash"
-guide = "auto/kimi-k3"
-driver = "auto/glm-5.3"
+planner = "deepseek-v4.1-flash"
+steward = "deepseek-v4.1-flash"
+guide = "kimi-k3"
+driver = "glm-5.3"

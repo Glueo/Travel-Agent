@@ -62,7 +62,7 @@ class Features:
 
 def add_arguments(command: Any) -> None:
     """The stage 7 switches on `travel run` and `travel batch`."""
-    group = command.add_argument_group("阶段 7（参照 Cat Café，默认全关）")
+    group = command.add_argument_group("协作增强（参照 Cat Café，默认全关）")
     group.add_argument("--parallel-ask", action="store_true", help="collab 模式：司机可用 ask_team 同时问导游和管家")
     group.add_argument("--drafts", type=int, default=1, help="team/collab：司机并行出几份草稿（1-3），按可见检查择优")
     group.add_argument("--stream", action="store_true", help="流式接收模型输出（空闲超时 + 总时限）")

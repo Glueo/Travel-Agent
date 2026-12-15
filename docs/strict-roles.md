@@ -16,7 +16,7 @@
 
 消融变体（例如 `workflow-basic-budget`、`agentic-open`）仍然可以在命令行用 `--approaches` 跑，完整列表见 `compare.py` 的 `APPROACHES`。
 
-## 1. 职责边界由程序强制（G1）
+## 1. 职责边界由程序强制
 
 `travel run --mode chat --chat-roles strict`，或 compare 里的做法 `G`。
 
@@ -30,9 +30,9 @@
 - 伸手用别人的工具，不只是返回「forbidden」：错误里写明「这是导游的事，请用 ask 问 @导游」，群里同时贴一张「职责边界」卡片，计数 `boundary_refusals`（`callbacks.boundary_hint`、`Room.boundary_refused`）。
 - 名单换成 `chatkit.STRICT_ROSTER`，冷启动时发给每个角色。
 
-Cat Café 出处：工具权限按身份绑定（`InvocationRegistry`、MCP 回调鉴权）；第 12 课「对等判断，结构化执行」。
+Cat Café 出处：工具权限按身份绑定（`InvocationRegistry`、MCP 回调鉴权）；设计原则「对等判断，结构化执行」：角色之间平等讨论，执行边界由程序保证。
 
-## 2. 重新分工：每个人都有实事（G2）
+## 2. 重新分工：每个人都有实事
 
 `division.py`。思路来自 Cat Café「确定性的事交给代码」：
 
@@ -50,20 +50,20 @@ Cat Café 出处：工具权限按身份绑定（`InvocationRegistry`、MCP 回�
 - **反对要有依据**：Agentic 里反对票必须写 basis 和 quote，依据只能是用户原话、需求卡、check_plan 对这一版报出的问题或候选清单，程序逐条核对引文。路线、交通费和计费来自官方数据（`fill_routes`），check_plan 没报问题时不能以 check 为依据反对（`Room.grounded_objection`）。起因：两次真实运行里，第 1 版已经通过全部官方检查（含隐藏约束），却因为「地铁站到机场步行太近」（官方 goto 给出的路线）被反对，最后没能交到裁判。
 - **队列额度**：Agentic 派活更多，默认额度放宽为跳数 30、每人 10 轮（原 15、8）。
 
-## 3. 上下文与效率（G3）
+## 3. 上下文与效率
 
 | 做法 | 实现 | Cat Café 出处 |
 |---|---|---|
-| 大参数折叠 | 一轮结束后，会话里超过 1200 字的工具参数（整版方案、候选清单）换成一行摘要（`chatkit.fold_arguments`）；工具结果原本就会折叠 | 第 8 课：压缩旧内容 |
-| 每个角色单独的会话策略 | Agentic 默认：管家每轮全新（只看现状），导游、司机延续会话，封存阈值 3 万 / 4 万字（`ChatSettings.role_sessions`、`role_session_chars`、`SessionBook(role_modes, role_chars)`） | 第 8 课 F33：每只猫一套配方；缅因猫用一次一进程的 `codex exec` |
+| 大参数折叠 | 一轮结束后，会话里超过 1200 字的工具参数（整版方案、候选清单）换成一行摘要（`chatkit.fold_arguments`）；工具结果原本就会折叠 | 压缩旧内容（compress） |
+| 每个角色单独的会话策略 | Agentic 默认：管家每轮全新（只看现状），导游、司机延续会话，封存阈值 3 万 / 4 万字（`ChatSettings.role_sessions`、`role_session_chars`、`SessionBook(role_modes, role_chars)`） | F33 Session Strategy：每个 Agent 一套会话策略，有的 Agent 每次都是一次性进程 |
 | 群聊记录预算 | 每轮给角色看的群聊记录约 9000 字，从新往旧取（`ChatSettings.thread_chars`、`_budget_thread`） | `ContextAssembler.assembleContext`：从近到远按预算取 |
 | 长消息头尾截断 | 保留开头 40%、结尾 60%（`_brief`） | `ContextAssembler.truncateHeadTail` |
-| 管家看精简候选 | 管家的候选清单只带名字、价格、房型 | 第 9 课：正确的信息给正确的角色 |
+| 管家看精简候选 | 管家的候选清单只带名字、价格、房型 | 上下文工程：正确的信息给正确的角色 |
 | 持球上限 | 每人 2 次（原 3 次） | F167 hold_ball |
 | 缓存统计与预算 | 记录网关缓存命中的 token（`cached_tokens`），看板单独显示；群聊的 token 上限只算未命中缓存的部分 | — |
 | 需求卡容错 | 预算写成「1500元」、交通写成「高铁」这类笔误一次性修正（`tidy_card`），不再一个字段一个字段地退回；管家每轮上限 6→10 次调用 | — |
 
-## 4. 停止与收尾（G4）
+## 4. 停止与收尾
 
 - 停止原来只在「下一次调用模型之前」生效；一次模型调用最长 120 秒，还会重试，所以点「停下」要几分钟才停。现在模型调用在辅助线程里跑，主线程每 0.2 秒看一次停止信号，1 秒内结束这一轮；那次请求在后台自然结束，结果丢弃（`provider.interruptible`）。辅助线程复制了 contextvars，回退通知仍能到页面。
 - 被丢弃的请求在返回前仍占着网关并发名额（`llm.set_concurrency`）。
@@ -72,7 +72,7 @@ Cat Café 出处：工具权限按身份绑定（`InvocationRegistry`、MCP 回�
 
 ## 5. 页面（`travel serve`）
 
-- **模型设置**：网关地址、每个角色的模型和思考强度（默认 / 最低 / 低 / 中 / 高），每个角色可以测试连通。思考强度写在模型名后面，例如 `auto/gpt-6.1-terra#high`，`llm.build_request` 把它变成 `reasoning_effort`；配置文件里也可以这样写。
+- **模型设置**：网关地址、每个角色的模型和思考强度（默认 / 最低 / 低 / 中 / 高），每个角色可以测试连通。思考强度写在模型名后面，例如 `glm-5.3#high`，`llm.build_request` 把它变成 `reasoning_effort`；配置文件里也可以这样写。
 - **输入框三种模式**：自由输入、样本测试（开发集 7 条、冻结评测集 20 条）、批量评测。
 - **批量评测**（`evalboard.py`）：在服务进程里跑 `compare`，可以停止（`run_compare(stop=…, folder=…)`，`run_batch` 把外部停止记为中断）。看板先显示协作过程（同时工作的角色数、提问、派活、发言轮数、越权拦截、预算工具调用、提案版本、共识率），再显示通过率和指标；可以选任意一组做对照；逐例结果点状态就在群聊里回放。批量运行时可以「跟随群聊」，一条结束自动跳到下一条正在跑的样本。
 - **群聊**：消息带类型标签（提问、预算、候选、每日骨架、提案、表态、职责边界、判定）；多人同时工作时显示「并行 N」。

@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "travel-agent-lab"
 version = "0.1.0"
 description = "旅游规划 Agent 的本地数据、核查和实验设施"
-requires-python = ">=3.12"
+requires-python = ">=3.12,<3.13"
 dependencies = [
   "numpy==1.26.4",
   "pandas==2.2.3",

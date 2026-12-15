@@ -43,7 +43,7 @@
 - 实验设计：开发集和冻结评测集分开，冻结时记录提示词和源码指纹；多次重复报告均值和范围，用 bootstrap 置信区间和 McNemar 配对检验判断差异是否显著（`stats.py`）；失败样本计入分母。
 - 可观测：每次运行一个目录，保存模型可见输入、完整对话、工具轨迹、每一版行程和核查结果；trace span 与摩擦指标（`telemetry.py`）。
 - 产品界面：本地 Web 群聊界面（HTTP + SSE 实时推送，支持回放和插话），兼做评测台：按角色选模型和思考强度、自由输入 / 样本测试 / 批量评测、批量看板（协作过程、通过率、对照组、逐例回放）、实时消息调度队列；停止按钮能打断正在等待的模型调用；MCP 服务器把库存工具和群聊工具开放给外部 MCP 客户端。
-- 测试：约 470 个测试，用假模型和假工具覆盖调度、并发、超时、中断和失败路径。
+- 测试：480 个测试，用假模型和假工具覆盖调度、并发、超时、中断和失败路径。
 
 ## 做法与对照
 
@@ -54,6 +54,8 @@
 | Agentic旅游设计 | 司机排顺序和时间、导游排每日骨架、管家管预算和住宿，三者随时可以互相ask协商，最后投票通过最终行程 |
 
 ## 架构
+
+**Workflow**（`--mode workflow`）：固定顺序的三角色流水线。
 
 ```text
 用户原话 ──► 管家 steward（无工具）──► 需求卡 card.json
@@ -72,6 +74,26 @@
                        │
                        ▼
        评测：官方隐藏约束（只在评测侧，模型和修复环节都看不到）
+```
+
+**Agentic**（`--mode agentic`）：没有固定顺序，三人在群聊里协商，程序只管边界、队列和裁判。
+
+```text
+              用户原话 / 中途插话
+                       │
+                       ▼
+   ┌────────── 消息调度队列（mailbox.py：去重、跳数、防乒乓）──────────┐
+   │        @ 进信箱串行处理；ask 异步提问，答完自动汇总成新消息        │
+   ▼                         ▼                                  ▼
+ 管家 steward             导游 guide                       司机 driver
+ 需求卡、拆预算、选住宿     查景点餐厅、排每日骨架            城际交通、顺序和时间
+   │       越权调用别人的工具 → 程序拒绝，并提示该去问谁（roles.py）    │
+   └──────────────► propose_plan 提方案（路线和计费由程序补齐）◄────┘
+                                   │
+                          vote：三人全票通过（反对要有依据）
+                                   │
+                                   ▼
+        程序裁判：官方 schema + 八项常识检查 + 需求卡核对 → 不过就带着问题回群里再改
 ```
 
 几条贯穿全项目的设计：
@@ -128,11 +150,11 @@ ln -s "$(pwd)/sandbox/database" upstream/ChinaTravel/ChinaTravel-main/chinatrave
 
 ### 3. 安装
 
-需要 Python 3.12+：
+需要 Python 3.12（依赖锁定的 numpy 1.26.4 和官方核查代码在 numpy 2 下不兼容，3.13 及以上装不上）：
 
 ```bash
 cd workspace/travel-agent
-python -m venv .venv && source .venv/bin/activate     # 或用 conda
+python3.12 -m venv .venv && source .venv/bin/activate     # 或 conda create -n travel python=3.12
 python -m pip install -e '.[dev]'
 python -m travel_agent doctor      # 检查依赖、数据哈希、上游代码和 database 链接
 python -m travel_agent smoke       # 不调用模型的设施冒烟
@@ -144,7 +166,7 @@ python -m travel_agent smoke       # 不调用模型的设施冒烟
 python -m pytest -q
 ```
 
-测试用假模型、假工具，不联网、不调用模型。标了 `integration` 的测试要读真实 ChinaTravel 数据和官方代码：没下载数据时它们会自动跳过（约 30 个），其余约 417 个照常运行；数据放好后全部会跑。只想跑不依赖数据的部分可用 `python -m pytest -q -m "not integration"`。
+测试用假模型、假工具，不联网、不调用模型。标了 `integration` 的测试要读真实 ChinaTravel 数据和官方代码：没下载数据时它们会自动跳过（30 个），其余 450 个照常运行；数据放好后全部会跑。只想跑不依赖数据的部分可用 `python -m pytest -q -m "not integration"`。
 
 `smoke` 查询五类真实工具，并检查人工构造的空活动负例。退出码 0 表示设施正常、负例被拒绝；报告中的 `plan_passed: false` 是预期结果。
 
@@ -235,13 +257,14 @@ travel-agent/
     validation.py             项目完整性检查
     llm.py / provider.py      模型调用、回复解析、有界工具循环 ChatProvider
     transport.py / extract.py goto 换算为交通段、从回答中取出 JSON
-    prompts/                  planner / steward / guide / driver 提示词（不含隐藏约束，有测试守着）
+    prompts/                  planner / steward / guide / driver / chat / reviewer 提示词（不含隐藏约束，有测试守着）
     planner.py                单 Agent 的规划师
     feedback.py               核查报告 → 中文问题清单；oracle 对照模式
     workflow.py               run_single：规划 → 核查 → 有界修复 → 复核
     agents.py                 管家、导游、司机三个角色；候选溯源 ground_candidates
     review.py                 Workflow 审阅：可见检查按 flag 分派、需求卡逐条核对、候选范围
     team.py                   run_team：Workflow 的串行调度、版本号校验、按角色修复
+    collab.py                 Workflow 里司机的 check_plan 自查与 ask 提问
     itinerary.py              行程 JSON → 中文行程表
     cases.py / batch.py       样本筛选、批量运行汇总
     compare.py                冻结评测集、单 Agent / Workflow / Agentic 对照（含消融变体）与重复实验
@@ -251,6 +274,7 @@ travel-agent/
     server.py / web/          群聊界面的本地服务（HTTP + SSE）与单页前端
     evalboard.py              页面上的模型设置、批量评测与看板数据
     division.py               Agentic 的分工：每日骨架、选住宿、程序补路线和计费（fill_routes）
+    steer.py                  中途改需求对照（travel steer）
     parallel.py               多目标问答状态机、角色槽位、按完成顺序收结果
     context.py                上下文预算：压缩 / 交接 / 混合，session_search
     skills.py                 按需加载的规则技能

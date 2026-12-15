@@ -81,7 +81,7 @@ def load_config(path: Path | str = "travel.toml") -> Config:
             role not in MODEL_ROLES or not isinstance(value, list) or not all(isinstance(item, str) and item
                                                                             for item in value)
             for role, value in fallbacks.items()):
-        raise ValueError("[fallbacks] must map roles to lists of model names, e.g. driver = [\"auto/kimi-k3\"]")
+        raise ValueError("[fallbacks] must map roles to lists of model names, e.g. driver = [\"kimi-k3\"]")
     drafts = document.get("drafts", {}).get("models", [])
     if not isinstance(drafts, list) or not all(isinstance(item, str) and item for item in drafts):
         raise ValueError("[drafts] models must be a list of model names")

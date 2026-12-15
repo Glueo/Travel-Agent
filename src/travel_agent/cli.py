@@ -71,15 +71,15 @@ def parser():
     steer.add_argument("--approaches", default="agentic,workflow",
                        help="agentic（中途插话）、workflow（停下后重跑），逗号分隔")
     steer.add_argument("--after", type=float, default=60.0, help="运行开始后多少秒改需求，默认 60")
-    steer.add_argument("--models", help="覆盖 travel.toml 的模型，例如 steward=auto/gpt-6-luna,guide=codex/gpt-6.1-terra,driver=codex/gpt-6.1-sol#high")
+    steer.add_argument("--models", help="覆盖 travel.toml 的模型，例如 steward=deepseek-v4.1-flash,guide=kimi-k3,driver=glm-5.3#high")
     for command in (batch, compare, steer):
         command.add_argument("--workers", type=int, default=1, help="同时跑几条样本，默认 1（逐条）")
         command.add_argument("--gateway-limit", type=int, help="同时发往网关的模型请求上限，默认等于 --workers")
-    mcp = commands.add_parser("mcp", help="阶段 7.9：把某个角色的库存工具作为 MCP 服务器（stdio）提供给任意 MCP 客户端")
+    mcp = commands.add_parser("mcp", help="把某个角色的库存工具作为 MCP 服务器（stdio）提供给任意 MCP 客户端")
     mcp.add_argument("--role", choices=ROLE_TOOLS, default="guide")
-    mcp.add_argument("--callback", help="阶段 9：群聊回调地址（travel run --chat-callback-port 打开）；"
+    mcp.add_argument("--callback", help="群聊回调地址（travel run --chat-callback-port 打开）；"
                                         "凭证取环境变量 TRAVEL_INVOCATION_ID / TRAVEL_CALLBACK_TOKEN")
-    notes = commands.add_parser("lessons", help="阶段 7.7：从开发集运行里整理经验笔记（7 槽位），审核、冻结、查看")
+    notes = commands.add_parser("lessons", help="从开发集运行里整理经验笔记（7 槽位），审核、冻结、查看")
     notes.add_argument("action", choices=["collect", "approve", "archive", "freeze", "show", "recall"])
     notes.add_argument("ids", nargs="*", help="approve/archive 的经验编号，例如 LL-001")
     notes.add_argument("--file", type=Path, default=Path("experiments/lessons.json"))
@@ -292,13 +292,13 @@ def lessons_command(config, args):
 
 def add_chat_arguments(command):
     """Stage 8 (--mode chat): the group chat's scheduling knobs."""
-    group = command.add_argument_group("阶段 8 群聊（--mode chat）")
+    group = command.add_argument_group("群聊（--mode chat / agentic）")
     group.add_argument("--chat-workers", type=int, default=3, help="最多几个角色同时发言（1-3）；1 为固定发言顺序")
     group.add_argument("--chat-ask-timeout", type=float, default=240.0, help="一次群问的时限（秒），到点按已到的回答汇总")
     group.add_argument("--chat-token-budget", type=int, default=800_000, help="一次运行的 token 总预算，0 为不限")
-    stage9 = command.add_argument_group("阶段 9 对齐 Cat Café（--mode chat）")
+    stage9 = command.add_argument_group("群聊机制（会话、审查、记忆、可观测）")
     stage9.add_argument("--chat-session", choices=["continue", "fresh"], default="continue",
-                        help="continue：角色的对话跨轮延续（首轮全量、之后只给变化）；fresh：每轮从头开始（阶段 8）")
+                        help="continue：角色的对话跨轮延续（首轮全量、之后只给变化）；fresh：每轮从头开始")
     stage9.add_argument("--chat-opening", choices=["ideate", "execute"], default="ideate",
                         help="ideate：三人同时开场；execute：管家先开场，再由 @ 叫人")
     stage9.add_argument("--chat-gate", action="store_true", help="交付门禁：一致通过的版本必须有 check_plan 自查通过的记录")

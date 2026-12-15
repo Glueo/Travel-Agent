@@ -206,7 +206,7 @@ def render_comparison(results: dict[str, dict[str, Any]], cases: int, code: dict
                                                     for label in labels) + " |")
     tests = significance(results)
     if tests:
-        lines += ["", "## 统计检验（阶段 9）", "",
+        lines += ["", "## 统计检验", "",
                   "95% 置信区间：对样本有放回重抽 2000 次得到的整例通过率区间。McNemar：同一批样本逐例配对，"
                   "b = 前者过后者没过，c = 反过来；p < 0.05 才说差异不是偶然。", ""]
         lines += [f"- {label}：通过率 95% 区间 {_format(low, 'rate')}–{_format(high, 'rate')}"

@@ -40,10 +40,10 @@ def test_bad_configuration_is_rejected(tmp_path, text):
 def test_project_config_gives_each_role_its_model():
     from travel_agent.config import load_config
     config = load_config(Path(__file__).resolve().parents[1] / "travel.toml")
-    assert config.model_for("steward") == "auto/deepseek-v4.1-flash"
-    assert config.model_for("guide") == "auto/kimi-k3"
-    assert config.model_for("driver") == "auto/glm-5.3"
-    assert config.model_for("planner") == "auto/deepseek-v4.1-flash"
+    assert config.model_for("steward") == "deepseek-v4.1-flash"
+    assert config.model_for("guide") == "kimi-k3"
+    assert config.model_for("driver") == "glm-5.3"
+    assert config.model_for("planner") == "deepseek-v4.1-flash"
 
 
 def test_missing_role_model_is_a_clear_error(tmp_path):

@@ -90,4 +90,4 @@ def test_runner_builds_role_providers_from_config(tmp_path, monkeypatch):
         {role: kw[role].model for role in ("steward", "guide", "driver")}) or {"status": "passed"})
     config = load_config(ROOT / "travel.toml")
     cli.make_runner("team", 1, "user", None)(config, None)
-    assert seen == {"steward": "auto/deepseek-v4.1-flash", "guide": "auto/kimi-k3", "driver": "auto/glm-5.3"}
+    assert seen == {"steward": "deepseek-v4.1-flash", "guide": "kimi-k3", "driver": "glm-5.3"}

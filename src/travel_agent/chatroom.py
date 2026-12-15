@@ -1577,6 +1577,8 @@ def run_chat(
             text = output["text"]
             seq = room.post(role, "say", text, turn=holder["turn"])
         else:
+            if proposal.get("error") and result.status != "cancelled":
+                state["last_turn_error"] = str(proposal["error"])  # surfaced if the group never gets to a plan
             text = f"（这次发言没有完成：{result.status}，{_brief(proposal.get('error'), 200)}）"
             if result.status == "cancelled" and state["status"] is not None:
                 text = "（讨论已经有结果，这一轮提前收尾）"  # stopped because the room was decided, not a failure
@@ -2002,6 +2004,8 @@ def run_chat(
             latest = room.latest()
             if latest is None:
                 error = "the group never proposed a plan"
+                if state.get("last_turn_error"):  # e.g. the gateway was unreachable: say so instead of hiding it
+                    error += f" (last turn error: {state['last_turn_error']})"
                 run.write_text("report.md", render_no_plan(request.nature_language, "no_plan", error, usage))
                 return outcome("failed", error=error)
             report, _ = judge(latest["version"], final=True)  # recorded, but not counted as a pass
